@@ -531,6 +531,36 @@ public abstract class EntityRewriter<C extends ClientboundPacketType, T extends 
         });
     }
 
+    public void registerLogin26_4(C packetType) {
+        protocol.registerClientbound(packetType, wrapper -> {
+            final int entityId = wrapper.passthrough(Types.INT);
+            wrapper.passthrough(Types.BOOLEAN); // Hardcore
+            wrapper.passthrough(Types.STRING_ARRAY); // World List
+            wrapper.passthrough(Types.VAR_INT); // Max players
+            wrapper.passthrough(Types.VAR_INT); // View distance
+            wrapper.passthrough(Types.VAR_INT); // Simulation distance
+            wrapper.passthrough(Types.BOOLEAN); // Reduced debug info
+            wrapper.passthrough(Types.BOOLEAN); // Show death screen
+            wrapper.passthrough(Types.BOOLEAN); // Limited crafting
+            handleSpawnInfo26_4(wrapper);
+            trackPlayer(wrapper.user(), entityId);
+        });
+    }
+
+    public void registerRespawn26_4(C packetType) {
+        protocol.registerClientbound(packetType, this::handleSpawnInfo26_4);
+    }
+
+    private void handleSpawnInfo26_4(final PacketWrapper wrapper) {
+        final int dimensionId = wrapper.passthrough(Types.VAR_INT);
+        final String world = wrapper.passthrough(Types.STRING);
+        trackWorldDataByKey1_20_5(wrapper.user(), dimensionId, world); // Tracks world height and name for chunk data and entity (un)tracking
+
+        // No longer has the hashed seed
+        final int gamemode = wrapper.passthrough(Types.VAR_INT);
+        tracker(wrapper.user()).setInstaBuild(gamemode == GameMode.CREATIVE.id());
+    }
+
     public void registerRespawn1_20_5(C packetType) {
         registerRespawn1_20_5(packetType, Types.BYTE);
     }
