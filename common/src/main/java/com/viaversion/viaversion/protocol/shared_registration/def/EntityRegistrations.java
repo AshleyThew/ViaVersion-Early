@@ -95,6 +95,16 @@ final class EntityRegistrations {
         ctx.clientbound(ClientboundPackets26_3.ADD_ENTITY, er::registerTrackerWithData1_21_9);
     }
 
+    static <CU extends ClientboundPacketType> void registerEntityPackets26_4(final RegistrationContext<CU, ?> ctx, final EntityRewriter<CU, ?> er) {
+        ctx.clientbound(ClientboundPackets26_3.SET_ENTITY_DATA, er::registerSetEntityData);
+        ctx.clientbound(ClientboundPackets26_3.REMOVE_ENTITIES, er::registerRemoveEntities);
+        ctx.clientbound(ClientboundPackets26_3.LOGIN, er::registerLogin26_4);
+        ctx.clientbound(ClientboundPackets26_3.RESPAWN, er::registerRespawn26_4);
+        ctx.clientbound(ClientboundPackets26_3.GAME_EVENT, er::registerGameEvent);
+        ctx.clientbound(ClientboundPackets26_3.PLAYER_ABILITIES, er::registerPlayerAbilities);
+        ctx.clientbound(ClientboundPackets26_3.ADD_ENTITY, er::registerTrackerWithData1_21_9);
+    }
+
 
     static @Nullable <CU extends ClientboundPacketType, SU extends ServerboundPacketType> EntityRewriter<CU, ?> entity(final RegistrationContext<CU, SU> ctx) {
         return (EntityRewriter<CU, ?>) ctx.protocol().getEntityRewriter();

@@ -1,0 +1,167 @@
+/*
+ * This file is part of ViaVersion - https://github.com/ViaVersion/ViaVersion
+ * Copyright (C) 2016-2026 ViaVersion and contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
+
+import com.viaversion.viaversion.api.connection.UserConnection;
+import com.viaversion.viaversion.api.data.entity.EntityTracker;
+import com.viaversion.viaversion.api.minecraft.ChunkPosition;
+import com.viaversion.viaversion.api.minecraft.chunks.Chunk;
+import com.viaversion.viaversion.api.minecraft.chunks.ChunkSection;
+import com.viaversion.viaversion.api.minecraft.chunks.DataPalette;
+import com.viaversion.viaversion.api.minecraft.chunks.PaletteType;
+import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
+import com.viaversion.viaversion.api.type.Type;
+import com.viaversion.viaversion.api.type.Types;
+import com.viaversion.viaversion.api.type.types.chunk.ChunkBiomesType1_21_5;
+import com.viaversion.viaversion.api.type.types.chunk.ChunkBiomesType26_4;
+import com.viaversion.viaversion.api.type.types.chunk.ChunkType26_1;
+import com.viaversion.viaversion.api.type.types.chunk.ChunkType26_4;
+import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
+import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
+import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.data.BlockBiomes26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPackets26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.storage.ProtocolStorables26_4;
+import com.viaversion.viaversion.rewriter.block.BlockRewriter1_21_5;
+import com.viaversion.viaversion.util.MathUtil;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Biomes are stored for every block instead of in cells of 4x4x4 blocks. Which cell a block takes its biome from was
+ * resolved by the client before, including cells of neighbouring chunks, so the cells of loaded chunks are kept around.
+ */
+public final class BlockPacketRewriter26_4 extends BlockRewriter1_21_5<ClientboundPacket26_3> {
+
+    private final Protocol26_3To26_4 protocol;
+
+    public BlockPacketRewriter26_4(final Protocol26_3To26_4 protocol) {
+        super(protocol, ChunkType26_1::new, ChunkType26_4::new);
+        this.protocol = protocol;
+    }
+
+    public void registerBiomePackets() {
+        protocol.registerClientbound(ClientboundPackets26_3.CHUNKS_BIOMES, wrapper -> {
+            final EntityTracker tracker = protocol.getEntityRewriter().tracker(wrapper.user());
+            final ProtocolStorables26_4 storables = wrapper.user().storables(protocol);
+            final Type<DataPalette[]> biomesType = new ChunkBiomesType1_21_5(tracker.currentWorldSectionHeight(), MathUtil.ceilLog2(tracker.biomesSent()));
+
+            // Blocks along the border of the neighbours change with them
+            final Set<ChunkPosition> changedChunks = new LinkedHashSet<>();
+            final int size = wrapper.read(Types.VAR_INT);
+            for (int i = 0; i < size; i++) {
+                final ChunkPosition position = wrapper.read(Types.CHUNK_POSITION);
+                final DataPalette[] cells = wrapper.read(biomesType);
+                if (storables.biomeCells(position.chunkX(), position.chunkZ()) == null) {
+                    // Not loaded, the client ignores it as well
+                    continue;
+                }
+
+                storables.setBiomeCells(position.chunkX(), position.chunkZ(), cells);
+                for (int offsetZ = -1; offsetZ <= 1; offsetZ++) {
+                    for (int offsetX = -1; offsetX <= 1; offsetX++) {
+                        final ChunkPosition affected = new ChunkPosition(position.chunkX() + offsetX, position.chunkZ() + offsetZ);
+                        if (storables.biomeCells(affected.chunkX(), affected.chunkZ()) != null) {
+                            changedChunks.add(affected);
+                        }
+                    }
+                }
+            }
+
+            if (changedChunks.isEmpty()) {
+                wrapper.cancel();
+                return;
+            }
+            writeBlockBiomes(wrapper, new ArrayList<>(changedChunks));
+        });
+
+        protocol.registerClientbound(ClientboundPackets26_3.FORGET_LEVEL_CHUNK, wrapper -> {
+            final ChunkPosition position = wrapper.passthrough(Types.CHUNK_POSITION);
+            final ProtocolStorables26_4 storables = wrapper.user().storables(protocol);
+            storables.removeBiomeCells(position.chunkX(), position.chunkZ());
+        });
+    }
+
+    @Override
+    public Chunk handleChunk1_18(final PacketWrapper wrapper) {
+        final Chunk chunk = super.handleChunk1_18(wrapper);
+        final UserConnection connection = wrapper.user();
+        final ProtocolStorables26_4 storables = connection.storables(protocol);
+
+        final ChunkSection[] sections = chunk.getSections();
+        final DataPalette[] cells = new DataPalette[sections.length];
+        for (int i = 0; i < sections.length; i++) {
+            cells[i] = sections[i].palette(PaletteType.BIOMES);
+        }
+        storables.setBiomeCells(chunk.getX(), chunk.getZ(), cells);
+
+        final DataPalette[] blockBiomes = toBlockBiomes(connection, chunk.getX(), chunk.getZ());
+        for (int i = 0; i < sections.length; i++) {
+            sections[i].addPalette(PaletteType.BIOMES, blockBiomes[i]);
+        }
+
+        // Loaded neighbours had to do without the cells of this chunk so far
+        List<ChunkPosition> changedNeighbours = null;
+        for (int offsetZ = -1; offsetZ <= 1; offsetZ++) {
+            for (int offsetX = -1; offsetX <= 1; offsetX++) {
+                if (offsetX == 0 && offsetZ == 0) {
+                    continue;
+                }
+
+                final DataPalette[] neighbourCells = storables.biomeCells(chunk.getX() + offsetX, chunk.getZ() + offsetZ);
+                if (neighbourCells != null && BlockBiomes26_4.affectsBlockBiomes(neighbourCells, cells, -offsetX, -offsetZ)) {
+                    if (changedNeighbours == null) {
+                        changedNeighbours = new ArrayList<>();
+                    }
+                    changedNeighbours.add(new ChunkPosition(chunk.getX() + offsetX, chunk.getZ() + offsetZ));
+                }
+            }
+        }
+
+        if (changedNeighbours != null) {
+            final PacketWrapper biomesPacket = wrapper.create(ClientboundPackets26_4.CHUNKS_BIOMES);
+            writeBlockBiomes(biomesPacket, changedNeighbours);
+            biomesPacket.scheduleSend(Protocol26_3To26_4.class);
+        }
+        return chunk;
+    }
+
+    private void writeBlockBiomes(final PacketWrapper wrapper, final List<ChunkPosition> chunks) {
+        final EntityTracker tracker = protocol.getEntityRewriter().tracker(wrapper.user());
+        final Type<DataPalette[]> biomesType = new ChunkBiomesType26_4(tracker.currentWorldSectionHeight(), MathUtil.ceilLog2(tracker.biomesSent()));
+        wrapper.write(Types.VAR_INT, chunks.size());
+        for (final ChunkPosition position : chunks) {
+            wrapper.write(Types.CHUNK_POSITION, position);
+            wrapper.write(biomesType, toBlockBiomes(wrapper.user(), position.chunkX(), position.chunkZ()));
+        }
+    }
+
+    private DataPalette[] toBlockBiomes(final UserConnection connection, final int chunkX, final int chunkZ) {
+        final EntityTracker tracker = protocol.getEntityRewriter().tracker(connection);
+        final ProtocolStorables26_4 storables = connection.storables(protocol);
+        final DataPalette[][] chunks = new DataPalette[9][];
+        for (int offsetZ = -1; offsetZ <= 1; offsetZ++) {
+            for (int offsetX = -1; offsetX <= 1; offsetX++) {
+                chunks[(offsetZ + 1) * 3 + offsetX + 1] = storables.biomeCells(chunkX + offsetX, chunkZ + offsetZ);
+            }
+        }
+        return BlockBiomes26_4.toBlockBiomes(chunks, chunkX, chunkZ, tracker.currentMinY() >> 4, storables.biomeZoomSeed());
+    }
+}
