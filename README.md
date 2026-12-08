@@ -1,3 +1,5 @@
+> **Unofficial fork.** This is a private, modified copy of [ViaVersion](https://github.com/ViaVersion/ViaVersion) with early Minecraft 26.4 support, based on [MWHunter's 26.4 work](https://github.com/MWHunter/ViaVersion/tree/feat/26.4). It is not supported by the ViaVersion team; do not report issues from it upstream. Licensed under GPL-3.0 like the original.
+
 # ViaVersion
 
 [![Latest Release](https://img.shields.io/github/v/release/ViaVersion/ViaVersion)](https://viaversion.com)
