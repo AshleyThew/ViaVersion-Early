@@ -20,6 +20,7 @@ package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.data.ParticleMappings;
 import com.viaversion.viaversion.api.minecraft.Particle;
+import com.viaversion.viaversion.api.minecraft.item.StructuredItem;
 import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
@@ -47,5 +48,12 @@ public final class ParticleRewriter26_4 extends ParticleRewriter<ClientboundPack
             particle.add(Types.FLOAT, BUBBLE_COLUMN_UP_POP_CHANCE);
         }
         super.rewriteParticle(connection, particle);
+
+        if (id == mappings.id("item_snowball")) {
+            // Snowballs use the item particle of their item now
+            final int snowball = protocol.getMappingData().getFullItemMappings().mappedId("snowball");
+            particle.setId(mappings.mappedId("item"));
+            particle.add(protocol.getItemRewriter().mappedItemTemplateType(), new StructuredItem(snowball, 1));
+        }
     }
 }

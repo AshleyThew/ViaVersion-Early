@@ -19,7 +19,9 @@ package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
 
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.data.entity.EntityTracker;
+import com.viaversion.viaversion.api.minecraft.BlockPosition;
 import com.viaversion.viaversion.api.minecraft.ChunkPosition;
+import com.viaversion.viaversion.api.minecraft.Holder;
 import com.viaversion.viaversion.api.minecraft.chunks.Chunk;
 import com.viaversion.viaversion.api.minecraft.chunks.ChunkSection;
 import com.viaversion.viaversion.api.minecraft.chunks.DataPalette;
@@ -43,6 +45,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Biomes are stored for every block instead of in cells of 4x4x4 blocks. Which cell a block takes its biome from was
@@ -50,11 +53,98 @@ import java.util.Set;
  */
 public final class BlockPacketRewriter26_4 extends BlockRewriter1_21_5<ClientboundPacket26_3> {
 
+    private static final int SOUND_DISPENSER_PROJECTILE_LAUNCH = 1002;
+    private static final int SOUND_FIREWORK_SHOOT = 1004;
+    private static final int SOUND_EXTINGUISH_FIRE = 1009;
+    private static final int SOUND_WIND_CHARGE_SHOOT = 1051;
+    private static final int BLOCKS_SOURCE = 4;
+    private static final int NEUTRAL_SOURCE = 6;
+    private static final int PARTICLES_DESTROY_BLOCK = 2001;
+    private static final int PARTICLES_SILENT_DESTROY_BLOCK = 2014;
+    private static final int PARTICLES_AND_SOUND_BRUSH_BLOCK_COMPLETE = 3008;
     private final Protocol26_3To26_4 protocol;
 
     public BlockPacketRewriter26_4(final Protocol26_3To26_4 protocol) {
         super(protocol, ChunkType26_1::new, ChunkType26_4::new);
         this.protocol = protocol;
+    }
+
+    public void registerLevelEvent() {
+        // The shared handler only remaps the block state of the block break event
+        protocol.registerClientbound(ClientboundPackets26_3.LEVEL_EVENT, ClientboundPackets26_4.LEVEL_EVENT, wrapper -> {
+            final int event = wrapper.passthrough(Types.INT);
+            final BlockPosition position = wrapper.passthrough(Types.BLOCK_POSITION1_14);
+            final int data = wrapper.read(Types.INT);
+            wrapper.write(Types.INT, isBlockStateEvent(event) ? protocol.getMappingData().getNewBlockStateId(data) : data);
+
+            // Some sounds are no longer level events, play them the way older clients did
+            final ThreadLocalRandom random = ThreadLocalRandom.current();
+            final String sound;
+            final int source;
+            final float volume;
+            final float pitch;
+            switch (event) {
+                case SOUND_DISPENSER_PROJECTILE_LAUNCH -> {
+                    sound = "block.dispenser.launch";
+                    source = BLOCKS_SOURCE;
+                    volume = 1F;
+                    pitch = 1.2F;
+                }
+                case SOUND_FIREWORK_SHOOT -> {
+                    sound = "entity.firework_rocket.shoot";
+                    source = NEUTRAL_SOURCE;
+                    volume = 1F;
+                    pitch = 1.2F;
+                }
+                case SOUND_EXTINGUISH_FIRE -> {
+                    if (data != 1) {
+                        return;
+                    }
+                    // Only the plain fire extinguish sound is left
+                    sound = "entity.generic.extinguish_fire";
+                    source = BLOCKS_SOURCE;
+                    volume = 0.7F;
+                    pitch = 1.6F + (random.nextFloat() - random.nextFloat()) * 0.4F;
+                }
+                case SOUND_WIND_CHARGE_SHOOT -> {
+                    sound = "entity.wind_charge.throw";
+                    source = BLOCKS_SOURCE;
+                    volume = 0.5F;
+                    pitch = 0.4F / (random.nextFloat() * 0.4F + 0.8F);
+                }
+                default -> {
+                    return;
+                }
+            }
+
+            final int soundId = protocol.getMappingData().getFullSoundMappings().mappedId(sound);
+            wrapper.clearPacket();
+            if (soundId == -1) {
+                wrapper.cancel();
+                return;
+            }
+
+            wrapper.setPacketType(ClientboundPackets26_4.SOUND);
+            wrapper.write(Types.SOUND_EVENT, Holder.of(soundId));
+            wrapper.write(Types.VAR_INT, source);
+            // Centre of the block, in eighths of a block
+            wrapper.write(Types.INT, position.x() * 8 + 4);
+            wrapper.write(Types.INT, position.y() * 8 + 4);
+            wrapper.write(Types.INT, position.z() * 8 + 4);
+            wrapper.write(Types.FLOAT, volume);
+            wrapper.write(Types.FLOAT, pitch);
+            wrapper.write(Types.LONG, random.nextLong()); // Seed
+        }, true);
+    }
+
+    /**
+     * Returns whether the data of a level event is a block state id.
+     *
+     * @param event level event id
+     * @return whether the data of the event is a block state id
+     */
+    public static boolean isBlockStateEvent(final int event) {
+        return event == PARTICLES_DESTROY_BLOCK || event == PARTICLES_SILENT_DESTROY_BLOCK || event == PARTICLES_AND_SOUND_BRUSH_BLOCK_COMPLETE;
     }
 
     public void registerBiomePackets() {

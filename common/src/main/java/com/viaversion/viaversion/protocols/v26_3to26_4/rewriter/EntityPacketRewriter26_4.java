@@ -37,8 +37,9 @@ import com.viaversion.viaversion.rewriter.EntityRewriter;
 public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPacket26_3, Protocol26_3To26_4> {
 
     private static final int STEPPED_POSITION_PATH = 1;
-    private static final int RELEASE_USE_ITEM_ACTION = 6;
     private static final int CANCEL_USE_ITEM_ACTION = 7;
+    private static final int OFF_HAND = 1;
+    private static final int HOTBAR_SLOTS = 9;
     private static final int ZOMBIE_FROSTBITE_CONVERSION_INDEX = 19;
 
     public EntityPacketRewriter26_4(final Protocol26_3To26_4 protocol) {
@@ -104,16 +105,49 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
         protocol.registerClientbound(ClientboundPackets26_3.MOVE_ENTITY_POS, this::handleSteppedMovement);
         protocol.registerClientbound(ClientboundPackets26_3.MOVE_ENTITY_POS_ROT, this::handleSteppedMovement);
 
+        // Keep track of what cancelling the use of an item needs
+        protocol.appendClientbound(ClientboundPackets26_3.SET_HELD_SLOT, wrapper -> {
+            final int slot = wrapper.passthrough(Types.VAR_INT);
+            storables(wrapper).setSelectedSlot(slot);
+        });
+        protocol.appendServerbound(ServerboundPackets26_3.SET_CARRIED_ITEM, wrapper -> {
+            final short slot = wrapper.passthrough(Types.SHORT);
+            storables(wrapper).setSelectedSlot(slot);
+        });
+        protocol.appendServerbound(ServerboundPackets26_3.USE_ITEM, wrapper -> {
+            final int hand = wrapper.passthrough(Types.VAR_INT);
+            storables(wrapper).setUsingOffHand(hand == OFF_HAND);
+        });
+
         protocol.registerServerbound(ServerboundPackets26_3.PLAYER_ACTION, wrapper -> {
             final int action = wrapper.read(Types.VAR_INT);
-            if (action == CANCEL_USE_ITEM_ACTION) {
-                // Sent when pausing the game. Older clients keep using the item and release it once they return,
-                // so the server at least ends up in the same state by releasing it now
-                wrapper.write(Types.VAR_INT, RELEASE_USE_ITEM_ACTION);
-            } else {
+            if (action != CANCEL_USE_ITEM_ACTION) {
                 wrapper.write(Types.VAR_INT, action > CANCEL_USE_ITEM_ACTION ? action - 1 : action);
+                return;
             }
+
+            // Sent when pausing the game. Releasing the item would fire bows and throw tridents, but older servers
+            // also stop using an item in the main hand when the selected slot changes, so select another one and back
+            final ProtocolStorables26_4 storables = storables(wrapper);
+            if (storables.usingOffHand()) {
+                // Nothing stops the use of an item in the off hand without side effects, it goes on until released
+                wrapper.cancel();
+                return;
+            }
+
+            final int slot = storables.selectedSlot();
+            final PacketWrapper selectOther = wrapper.create(ServerboundPackets26_3.SET_CARRIED_ITEM);
+            selectOther.write(Types.SHORT, (short) ((slot + 1) % HOTBAR_SLOTS));
+            selectOther.sendToServer(Protocol26_3To26_4.class);
+
+            wrapper.clearPacket();
+            wrapper.setPacketType(ServerboundPackets26_3.SET_CARRIED_ITEM);
+            wrapper.write(Types.SHORT, (short) slot);
         });
+    }
+
+    private ProtocolStorables26_4 storables(final PacketWrapper wrapper) {
+        return wrapper.user().storables(protocol);
     }
 
     private void handleSpawnInfo(final PacketWrapper wrapper) {
