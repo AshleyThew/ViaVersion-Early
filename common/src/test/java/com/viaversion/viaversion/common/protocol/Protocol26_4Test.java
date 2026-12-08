@@ -32,6 +32,7 @@ import com.viaversion.viaversion.exception.CancelException;
 import com.viaversion.viaversion.protocol.ProtocolPipelineImpl;
 import com.viaversion.viaversion.protocol.packet.PacketWrapperImpl;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
+import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ServerboundPackets26_3;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPackets26_4;
 import com.viaversion.viaversion.util.Key;
@@ -107,6 +108,75 @@ class Protocol26_4Test extends PlatformTestBase {
         Assertions.assertTrue(pitch >= minPitch && pitch <= maxPitch, "pitch " + pitch);
         out.readLong(); // Seed
         Assertions.assertEquals(0, out.readableBytes());
+    }
+
+    @Test
+    void testCancelUseItemInMainHand() {
+        final TestConnection connection = connection();
+        Assertions.assertNotNull(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.SET_HELD_SLOT, buf -> Types.VAR_INT.writePrimitive(buf, 8)));
+        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.USE_ITEM, useItem(0)));
+
+        final ByteBuf out = transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(7));
+        Assertions.assertNotNull(out);
+
+        // Another slot, then back to the selected one
+        Assertions.assertEquals(1, connection.sentToServer.size());
+        final ByteBuf selectOther = connection.sentToServer.get(0);
+        Assertions.assertEquals(ServerboundPackets26_3.SET_CARRIED_ITEM.getId(), Types.VAR_INT.readPrimitive(selectOther));
+        Assertions.assertEquals(0, selectOther.readShort());
+        Assertions.assertEquals(0, selectOther.readableBytes());
+
+        Assertions.assertEquals(ServerboundPackets26_3.SET_CARRIED_ITEM.getId(), Types.VAR_INT.readPrimitive(out));
+        Assertions.assertEquals(8, out.readShort());
+        Assertions.assertEquals(0, out.readableBytes());
+
+        // The slot the client selects itself counts as well
+        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.SET_CARRIED_ITEM, buf -> buf.writeShort(3)));
+        final ByteBuf second = transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(7));
+        Assertions.assertNotNull(second);
+        Types.VAR_INT.readPrimitive(second);
+        Assertions.assertEquals(3, second.readShort());
+        Assertions.assertEquals(4, connection.sentToServer.get(1).skipBytes(1).readShort());
+    }
+
+    @Test
+    void testCancelUseItemInOffHand() {
+        final TestConnection connection = connection();
+        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.USE_ITEM, useItem(1)));
+        Assertions.assertNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(7)));
+        Assertions.assertTrue(connection.sentToServer.isEmpty());
+    }
+
+    @Test
+    void testOtherPlayerActions() {
+        // Release stays release, the actions after the new one move down by one
+        for (final int[] action : new int[][]{{0, 0}, {6, 6}, {8, 7}}) {
+            final ByteBuf out = transform(connection(), Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(action[0]));
+            Assertions.assertNotNull(out);
+            Assertions.assertEquals(ServerboundPackets26_3.PLAYER_ACTION.getId(), Types.VAR_INT.readPrimitive(out));
+            Assertions.assertEquals(action[1], Types.VAR_INT.readPrimitive(out));
+            Assertions.assertEquals(0L, out.readLong());
+            Assertions.assertEquals(0, out.readByte());
+            Assertions.assertEquals(5, Types.VAR_INT.readPrimitive(out));
+        }
+    }
+
+    private static Consumer<ByteBuf> useItem(final int hand) {
+        return buf -> {
+            Types.VAR_INT.writePrimitive(buf, hand);
+            Types.VAR_INT.writePrimitive(buf, 1); // Sequence
+            buf.writeFloat(0F);
+            buf.writeFloat(0F);
+        };
+    }
+
+    private static Consumer<ByteBuf> playerAction(final int action) {
+        return buf -> {
+            Types.VAR_INT.writePrimitive(buf, action);
+            buf.writeLong(0L); // Position
+            buf.writeByte(0); // Direction
+            Types.VAR_INT.writePrimitive(buf, 5); // Sequence
+        };
     }
 
     private static int changedBlockState() {

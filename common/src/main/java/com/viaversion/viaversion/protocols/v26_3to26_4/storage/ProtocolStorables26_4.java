@@ -27,6 +27,34 @@ public final class ProtocolStorables26_4 extends ProtocolStorablesBase {
 
     private final Long2ObjectMap<DataPalette[]> biomeCells = new Long2ObjectOpenHashMap<>();
     private long biomeZoomSeed;
+    private int selectedSlot;
+    private boolean usingOffHand;
+
+    /**
+     * Returns the hotbar slot the player has selected, as last set by either side.
+     *
+     * @return selected hotbar slot
+     */
+    public int selectedSlot() {
+        return selectedSlot;
+    }
+
+    public void setSelectedSlot(final int selectedSlot) {
+        this.selectedSlot = selectedSlot;
+    }
+
+    /**
+     * Returns whether the item the player last started using is in the off hand.
+     *
+     * @return whether the last used item is in the off hand
+     */
+    public boolean usingOffHand() {
+        return usingOffHand;
+    }
+
+    public void setUsingOffHand(final boolean usingOffHand) {
+        this.usingOffHand = usingOffHand;
+    }
 
     /**
      * Returns the hashed world seed of the current level, used to resolve the biome of a block from the 4x4x4 biome cells.
