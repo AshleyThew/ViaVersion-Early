@@ -27,7 +27,7 @@ When asked to "update to the latest snapshot" (or similar), run the whole proces
 - Get the target's protocol number from `version.json` inside its client or server jar (`protocol_version`).
   - A release uses the plain number (for example 778).
   - A snapshot, pre-release or release candidate has bit 30 set. Subtract 1073741824 (0x40000000) to get the snapshot number that ViaVersion registers (for example 1073742177 becomes 353).
-- Find what the fork supports now: the last entries in `api/src/main/java/com/viaversion/viaversion/api/protocol/version/ProtocolVersion.java`. A line such as `register(778, 353, "26.4")` means release protocol 778, snapshot protocol 353.
+- Find what the fork supports now: the last entries in `api/src/main/java/com/viaversion/viaversion/api/protocol/version/ProtocolVersion.java`. A line such as `register(778, 353, "26.4")` means release protocol 778, snapshot protocol 353. A line without the middle number, such as `register(778, "26.4")`, means the full release.
 
 ### 2. Bring in upstream
 
@@ -49,7 +49,7 @@ Mojang's jars have been unobfuscated since 26.1, so the network code can be read
 
 ### 4a. Protocol number only
 
-- Update the snapshot number (or, for a release, confirm the release number) in the version's `register(...)` line in `ProtocolVersion.java`.
+- Update the snapshot number in the version's `register(...)` line in `ProtocolVersion.java`. For a full release, confirm the release number and drop the snapshot number, using the two-argument form like every other released version.
 - One build accepts one snapshot number. Moving to a newer build drops the older pre-release clients, which is fine.
 
 ### 4b. Real protocol changes
@@ -94,6 +94,8 @@ No bot library supports a brand-new snapshot, so test with the real game. Keep a
 - Launch `net.minecraft.client.main.Main` directly with a made-up `--username`, `--accessToken 0`, a `--gameDir` of its own, `--assetsDir`, `--assetIndex`, and `--quickPlayMultiplayer 127.0.0.1:<port>`. An offline-mode server accepts this without a real account.
 - Before the first launch, write `options.txt` in the game directory with `onboardAccessibility:false` and `skipMultiplayerWarning:true`. Without them the client sits on the "Welcome" screen and never connects.
 - The client build must match the snapshot number registered in step 4. A mismatched build is refused.
+- If the scratch directory's path contains a space, pass the classpath inline. A Java `@argfile` splits the path at the space.
+- The client writes its log to `logs/latest.log` under the directory it was started from, not under the game directory.
 
 **Tour (drive it over RCON, checking after each stage that the player is still listed by `list`)**
 
@@ -102,7 +104,7 @@ No bot library supports a brand-new snapshot, so test with the real game. Keep a
 - Particles that need options (dust, block, item, vibration, trail, entity_effect and similar) must be sent with valid options, or the server rejects them and they go untested.
 - Give items with custom components: custom model data, custom name with a font, lore, consumable, food, equippable, tooltip display, armour trim, written book, fireworks, player head.
 - UI packets: title, action bar, boss bar, sidebar scoreboard, team colour, clickable chat, effects, sounds, weather, world border.
-- Teleport to the Nether, the End and back, then kill the player. Do the kill **last**: a dead player cannot be respawned over RCON, and particles are not sent to a dead player.
+- Put the player back in creative, then teleport to the Nether, the End and back, then kill the player. A survival player can die from the fall after a teleport, which ends the tour early. Do the kill **last**: a dead player cannot be respawned over RCON, and particles are not sent to a dead player.
 
 **Pass criteria**
 
@@ -142,3 +144,4 @@ Other forks in the ViaVersion network often have a new version working first. Us
 ## History
 
 - The 26.4 support is based on MWHunter's `feat/26.4` branch at commit `a255a0956` (audited), plus a protocol number change for rc-2.
+- 26.4 released on 2026-12-08. The release is identical to rc-2 apart from the protocol number (778, no snapshot number) and the world data version, so the only change was the `register(...)` line.
