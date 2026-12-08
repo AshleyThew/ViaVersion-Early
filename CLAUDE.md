@@ -116,6 +116,10 @@ No bot library supports a brand-new snapshot, so test with the real game. Keep a
 
 Also say what the tour does not cover: inventory clicks, menus, movement, combat, resource packs, proxies and online-mode encryption.
 
+**Online-mode login (when the login code changes)**
+
+- Join with a real, logged-in client against `online-mode=true` servers of several versions, both Paper and Spigot, from the newest version the fork translates from (26.3) back to 1.8.8. Tested versions: see the History entry.
+
 ### 7. Ship
 
 - Commit, push `main`, and confirm the `Build` workflow run is green and uploaded the `Artifacts` artifact. Start it with `gh workflow run Build --ref main` if a push did not trigger it.
@@ -129,7 +133,8 @@ Also say what the tour does not cover: inventory clicks, menus, movement, combat
 
 ## Known limitations of the current code
 
-- **Encryption.** 26.4 replaced the login key exchange, and the 26.3 to 26.4 module disconnects a new client when the server requests encryption. It therefore only works for offline-mode backends behind a proxy that itself supports the client's version. Do not try to fix this without being asked.
+- **Online-mode login.** 26.4 replaced the RSA login with an X25519 key exchange. The 26.3 to 26.4 module runs the 26.4 exchange with the client itself, answers the server's old exchange with a secret of its own, and re-encrypts between the two. On Bukkit-family servers (Spigot, Paper) it wraps the server's session service so the server's own Mojang session check asks about the server id the 26.4 client actually used; the server's normal login events and bans still run. The config option `translate-online-mode-login` (default `true`) turns this on. If the hook cannot be installed, ViaVersion logs "26.4+ clients cannot join this server in online mode without a proxy: <reason>" at enable, and such clients are disconnected at login (it fails closed).
+- Only the Bukkit platform provides the session hook. On every other platform (Velocity, BungeeCord, Fabric and so on) the default provider reports it unavailable, so a 26.4+ client is disconnected at login whenever the server asks for encryption. Behind a proxy that itself speaks 26.4, with offline-mode backends, nothing changes.
 
 ## Borrowing someone else's work
 
@@ -145,3 +150,5 @@ Other forks in the ViaVersion network often have a new version working first. Us
 
 - The 26.4 support is based on MWHunter's `feat/26.4` branch at commit `a255a0956` (audited), plus a protocol number change for rc-2.
 - 26.4 released on 2026-12-08. The release is identical to rc-2 apart from the protocol number (778, no snapshot number) and the world data version, so the only change was the `register(...)` line.
+- 2026-12-09: 26.4+ clients can join online-mode Spigot and Paper servers without a proxy (see "Online-mode login" above). Nine protocol fixes from an audit against vanilla: level events remap their block states, removed level events are played as sounds, `CANCEL_USE_ITEM`, the `intentionally_empty` sound, command argument context key set ids, the `item_snowball` particle, `current_down`, the swapped point of interest ids, stripping the connection properties from the handshake host, and backfilling tags. Block biome conversion is faster and changed neighbours are re-sent once. Items without sounds use the registered empty sound. Unsolicited login `options_applied` packets are rejected.
+  - Online-mode joins verified on: TBD
