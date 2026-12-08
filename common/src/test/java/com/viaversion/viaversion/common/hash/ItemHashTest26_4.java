@@ -19,6 +19,18 @@ package com.viaversion.viaversion.common.hash;
 
 import com.viaversion.viaversion.api.Via;
 import com.viaversion.viaversion.api.minecraft.Holder;
+import com.viaversion.viaversion.api.minecraft.SoundEvent;
+import com.viaversion.viaversion.api.minecraft.data.StructuredDataContainer;
+import com.viaversion.viaversion.api.minecraft.data.StructuredDataKey;
+import com.viaversion.viaversion.api.minecraft.item.HashedItem;
+import com.viaversion.viaversion.api.minecraft.item.Item;
+import com.viaversion.viaversion.api.minecraft.item.StructuredItem;
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
+import com.viaversion.viaversion.data.item.ItemHasherBase;
+import com.viaversion.viaversion.protocol.ProtocolPipelineImpl;
+import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.BlockItemPacketRewriter26_4;
+import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.embedded.EmbeddedChannel;
 import com.viaversion.viaversion.api.minecraft.codec.CodecContext;
 import com.viaversion.viaversion.api.minecraft.item.data.Equippable;
 import com.viaversion.viaversion.api.minecraft.item.data.TooltipDisplay;
@@ -105,6 +117,71 @@ public class ItemHashTest26_4 extends PlatformTestBase {
     void testEquippableWithoutSounds() {
         hasher.write(Equippable.TYPE26_4, new Equippable(HEAD_SLOT, null, null, null, null, true, true, true, false, false, null));
         Assertions.assertEquals(497790992, hasher.hash(), "equippable hash mismatch");
+    }
+
+    @Test
+    void testNoSoundsBecomeTheRegisteredEmptySound() {
+        // A native 26.3 client sends the registered empty sound, not an inline one
+        final int emptySound = Protocol26_3To26_4.MAPPINGS.getFullSoundMappings().id("intentionally_empty");
+        Assertions.assertNotEquals(-1, emptySound);
+        final StructuredDataContainer container = noSoundComponents();
+        BlockItemPacketRewriter26_4.downgradeData(container);
+        final Consumable1_21_2 consumable = container.get(StructuredDataKey.CONSUMABLE26_3);
+        final Equippable equippable = container.get(StructuredDataKey.EQUIPPABLE1_21_6);
+        Assertions.assertEquals(Holder.of(emptySound), consumable.sound());
+        Assertions.assertEquals(Holder.of(emptySound), equippable.soundEvent());
+        Assertions.assertEquals(Holder.of(emptySound), equippable.shearingSound());
+
+        // And back
+        BlockItemPacketRewriter26_4.upgradeData(container);
+        Assertions.assertNull(container.get(StructuredDataKey.CONSUMABLE26_4).sound());
+        Assertions.assertNull(container.get(StructuredDataKey.EQUIPPABLE26_4).soundEvent());
+        Assertions.assertNull(container.get(StructuredDataKey.EQUIPPABLE26_4).shearingSound());
+    }
+
+    @Test
+    void testNoSoundHashesMatchTheServer() {
+        // An item the server stored with the registered empty sound, hashed by a 26.4 client in a container click
+        final Protocol<?, ?, ?, ?> protocol = Via.getManager().getProtocolManager().getProtocol(Protocol26_3To26_4.class);
+        final UserConnectionImpl connection = new UserConnectionImpl(new EmbeddedChannel(new ChannelInboundHandlerAdapter()));
+        connection.getProtocolInfo().setProtocolVersion(ProtocolVersion.v26_4);
+        connection.getProtocolInfo().setServerProtocolVersion(ProtocolVersion.v26_3);
+        new ProtocolPipelineImpl(connection).add(protocol);
+        final ItemHasherBase itemHasher = connection.getItemHasher(Protocol26_3To26_4.class);
+
+        final int emptySound = Protocol26_3To26_4.MAPPINGS.getFullSoundMappings().id("intentionally_empty");
+        final StructuredItem serverItem = new StructuredItem(1, 1);
+        serverItem.dataContainer().setIdLookup(protocol, false);
+        serverItem.dataContainer().set(StructuredDataKey.CONSUMABLE26_3, new Consumable1_21_2(1.6F, EAT_ANIMATION, Holder.of(emptySound), true, new ConsumeEffect<?>[0]));
+        serverItem.dataContainer().set(StructuredDataKey.EQUIPPABLE1_21_6, new Equippable(HEAD_SLOT, Holder.of(emptySound), null, null, null, true, true, true, false, false, Holder.of(emptySound)));
+        final HashedItem serverHashes = itemHasher.toHashedItem(serverItem.copy(), false);
+
+        itemHasher.setProcessingClientboundInventoryPacket(true);
+        final Item clientItem;
+        try {
+            clientItem = protocol.getItemRewriter().handleItemToClient(connection, serverItem);
+        } finally {
+            itemHasher.setProcessingClientboundInventoryPacket(false);
+        }
+        Assertions.assertNull(clientItem.dataContainer().get(StructuredDataKey.CONSUMABLE26_4).sound());
+
+        final HashedItem clientHashes = itemHasher.toHashedItem(clientItem, true);
+        final HashedItem restored = protocol.getItemRewriter().handleHashedItem(connection, clientHashes);
+        Assertions.assertEquals(serverHashes.dataHashesById(), restored.dataHashesById());
+
+        // What the server would see if the empty sound were sent inline, as before
+        hasher.write(Consumable1_21_2.TYPE26_3, new Consumable1_21_2(1.6F, EAT_ANIMATION, Holder.of(new SoundEvent("minecraft:intentionally_empty", null)), true, new ConsumeEffect<?>[0]));
+        final int inlineHash = hasher.hash();
+        final int consumableId = protocol.getMappingData().getDataComponentSerializerMappings().id("consumable");
+        Assertions.assertNotEquals(inlineHash, serverHashes.dataHashesById().get(consumableId));
+    }
+
+    private static StructuredDataContainer noSoundComponents() {
+        final StructuredDataContainer container = new StructuredDataContainer();
+        container.setIdLookup(Via.getManager().getProtocolManager().getProtocol(Protocol26_3To26_4.class), true);
+        container.set(StructuredDataKey.CONSUMABLE26_4, new Consumable1_21_2(1.6F, EAT_ANIMATION, null, true, new ConsumeEffect<?>[0]));
+        container.set(StructuredDataKey.EQUIPPABLE26_4, new Equippable(HEAD_SLOT, null, null, null, null, true, true, true, false, false, null));
+        return container;
     }
 
     @Test

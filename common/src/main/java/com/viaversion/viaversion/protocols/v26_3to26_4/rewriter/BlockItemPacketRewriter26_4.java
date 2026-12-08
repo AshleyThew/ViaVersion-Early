@@ -22,8 +22,10 @@ import com.viaversion.nbt.tag.ListTag;
 import com.viaversion.nbt.tag.StringTag;
 import com.viaversion.nbt.tag.Tag;
 import com.viaversion.viaversion.api.connection.UserConnection;
+import com.viaversion.viaversion.api.data.FullMappings;
 import com.viaversion.viaversion.api.data.Mappings;
 import com.viaversion.viaversion.api.data.entity.EntityTracker;
+import com.viaversion.viaversion.api.data.item.ItemHasher;
 import com.viaversion.viaversion.api.minecraft.Holder;
 import com.viaversion.viaversion.api.minecraft.Particle;
 import com.viaversion.viaversion.api.minecraft.SoundEvent;
@@ -136,9 +138,10 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
     }
 
     @Override
-    protected void handleItemDataComponentsToClient(final UserConnection connection, final Item item, final StructuredDataContainer container) {
+    protected void handleRewritablesToClient(final UserConnection connection, final StructuredDataContainer container, @Nullable final ItemHasher itemHasher) {
+        // Before sound ids are remapped, which would turn the unmapped empty sound into an unknown inline one
         upgradeData(container);
-        super.handleItemDataComponentsToClient(connection, item, container);
+        super.handleRewritablesToClient(connection, container, itemHasher);
     }
 
     @Override
@@ -172,22 +175,24 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
     }
 
     public static void downgradeData(final StructuredDataContainer container) {
+        // The registered empty sound, as the server and older clients refer to it, so the stored item equals the server's own
+        final Holder<SoundEvent> emptySound = emptySound(Protocol26_3To26_4.MAPPINGS.getFullSoundMappings());
         container.remove(StructuredDataKey.DISPENSE_BEHAVIOR);
         container.replaceKey(StructuredDataKey.TOOLTIP_DISPLAY26_4, StructuredDataKey.TOOLTIP_DISPLAY);
         container.replace(StructuredDataKey.CONSUMABLE26_4, StructuredDataKey.CONSUMABLE26_3, consumable -> {
             if (consumable.sound() != null) {
                 return consumable;
             }
-            return new Consumable1_21_2(consumable.consumeSeconds(), consumable.animationType(), emptySound(), consumable.hasConsumeParticles(), consumable.consumeEffects());
+            return new Consumable1_21_2(consumable.consumeSeconds(), consumable.animationType(), emptySound, consumable.hasConsumeParticles(), consumable.consumeEffects());
         });
         container.replace(StructuredDataKey.EQUIPPABLE26_4, StructuredDataKey.EQUIPPABLE1_21_6, equippable -> {
             if (equippable.soundEvent() != null && equippable.shearingSound() != null) {
                 return equippable;
             }
             return new Equippable(
-                equippable.equipmentSlot(), equippable.soundEvent() != null ? equippable.soundEvent() : emptySound(), equippable.model(), equippable.cameraOverlay(),
+                equippable.equipmentSlot(), equippable.soundEvent() != null ? equippable.soundEvent() : emptySound, equippable.model(), equippable.cameraOverlay(),
                 equippable.allowedEntities(), equippable.dispensable(), equippable.swappable(), equippable.damageOnHurt(), equippable.equipOnInteract(),
-                equippable.canBeSheared(), equippable.shearingSound() != null ? equippable.shearingSound() : emptySound()
+                equippable.canBeSheared(), equippable.shearingSound() != null ? equippable.shearingSound() : emptySound
             );
         });
     }
@@ -203,8 +208,9 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
         return soundMappings.getNewId(sound.id()) == -1;
     }
 
-    private static Holder<SoundEvent> emptySound() {
-        return Holder.of(new SoundEvent(EMPTY_SOUND, null));
+    private static Holder<SoundEvent> emptySound(final FullMappings soundMappings) {
+        final int id = soundMappings.id(EMPTY_SOUND);
+        return id != -1 ? Holder.of(id) : Holder.of(new SoundEvent(EMPTY_SOUND, null));
     }
 
     /**
