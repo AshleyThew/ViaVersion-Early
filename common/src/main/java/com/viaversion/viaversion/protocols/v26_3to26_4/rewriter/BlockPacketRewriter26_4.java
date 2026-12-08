@@ -50,11 +50,34 @@ import java.util.Set;
  */
 public final class BlockPacketRewriter26_4 extends BlockRewriter1_21_5<ClientboundPacket26_3> {
 
+    private static final int PARTICLES_DESTROY_BLOCK = 2001;
+    private static final int PARTICLES_SILENT_DESTROY_BLOCK = 2014;
+    private static final int PARTICLES_AND_SOUND_BRUSH_BLOCK_COMPLETE = 3008;
     private final Protocol26_3To26_4 protocol;
 
     public BlockPacketRewriter26_4(final Protocol26_3To26_4 protocol) {
         super(protocol, ChunkType26_1::new, ChunkType26_4::new);
         this.protocol = protocol;
+    }
+
+    public void registerLevelEvent() {
+        // The shared handler only remaps the block state of the block break event
+        protocol.registerClientbound(ClientboundPackets26_3.LEVEL_EVENT, ClientboundPackets26_4.LEVEL_EVENT, wrapper -> {
+            final int event = wrapper.passthrough(Types.INT);
+            wrapper.passthrough(Types.BLOCK_POSITION1_14);
+            final int data = wrapper.read(Types.INT);
+            wrapper.write(Types.INT, isBlockStateEvent(event) ? protocol.getMappingData().getNewBlockStateId(data) : data);
+        }, true);
+    }
+
+    /**
+     * Returns whether the data of a level event is a block state id.
+     *
+     * @param event level event id
+     * @return whether the data of the event is a block state id
+     */
+    public static boolean isBlockStateEvent(final int event) {
+        return event == PARTICLES_DESTROY_BLOCK || event == PARTICLES_SILENT_DESTROY_BLOCK || event == PARTICLES_AND_SOUND_BRUSH_BLOCK_COMPLETE;
     }
 
     public void registerBiomePackets() {

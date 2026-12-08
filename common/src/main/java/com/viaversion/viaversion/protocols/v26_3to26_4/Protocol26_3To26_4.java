@@ -114,6 +114,7 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
         });
 
         blockRewriter.registerBiomePackets();
+        blockRewriter.registerLevelEvent();
         replaceClientbound(ClientboundPackets26_3.COMMANDS, new CommandRewriter26_4(this)::handle1_19);
 
         // Transfers can carry properties now
