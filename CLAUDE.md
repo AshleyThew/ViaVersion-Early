@@ -1,0 +1,139 @@
+# ViaVersion-Early
+
+A private, unofficial fork of [ViaVersion](https://github.com/ViaVersion/ViaVersion). Its only purpose is to support the newest Minecraft snapshot, pre-release or release candidate before upstream ships public support for it. Everything else should stay identical to upstream.
+
+When asked to "update to the latest snapshot" (or similar), run the whole process below from start to finish without asking for confirmation at each step. Stop and ask only where a step says to.
+
+## Ground rules
+
+- **Standalone project.** Do not touch, deploy to, or propose changes for any real server as part of this process. Testing happens on a throwaway local server only. Deploying anywhere is a separate request.
+- **Never publish.** No Hangar, Modrinth, Spigot or public release. The repo stays private and marked as unofficial.
+- **Keep GPL-3.0 intact.** Keep every licence header, and give new files the same header as their neighbours.
+- **Keep the diff against upstream small.** Only add what the new Minecraft version needs. Do not refactor or "improve" upstream code.
+- **Audit before adopting.** Any commit taken from a third-party fork must be read first (see "Borrowing someone else's work").
+- **Commits:** short plain subject lines, no trailers, no hard-wrapped bodies.
+
+## Remotes and branches
+
+- `origin` is this repo; `main` is the only branch that matters.
+- Upstream is `https://github.com/ViaVersion/ViaVersion.git`, branch `master`. Add it as a remote named `upstream` if it is missing.
+- `main` is always "upstream `master` plus our commits on top".
+
+## The update process
+
+### 1. Find the target Minecraft build
+
+- Read `https://piston-meta.mojang.com/mc/game/version_manifest_v2.json`. The target is `latest.snapshot`, unless `latest.release` is newer, in which case the target is the release.
+- Get the target's protocol number from `version.json` inside its client or server jar (`protocol_version`).
+  - A release uses the plain number (for example 778).
+  - A snapshot, pre-release or release candidate has bit 30 set. Subtract 1073741824 (0x40000000) to get the snapshot number that ViaVersion registers (for example 1073742177 becomes 353).
+- Find what the fork supports now: the last entries in `api/src/main/java/com/viaversion/viaversion/api/protocol/version/ProtocolVersion.java`. A line such as `register(778, 353, "26.4")` means release protocol 778, snapshot protocol 353.
+
+### 2. Bring in upstream
+
+- Fetch upstream `master`.
+- **If upstream now supports the target itself** (its `ProtocolVersion.java` and `protocols/` directory already contain it), our work for that version is obsolete. Stop and say so: the right move is to reset `main` to upstream plus only the fork housekeeping (this file, the README note, the workflow changes), and that discards commits, so ask before doing it.
+- Otherwise rebase `main` onto upstream `master`. Before rewriting anything, create a tag such as `backup/<date>` on the old `main` and push it. Resolve conflicts in favour of upstream's structure, re-applying our additions on top. Push with `--force-with-lease`.
+- If upstream has not moved, skip the rebase.
+
+### 3. Work out what the new build changed
+
+Compare the build the fork currently supports against the target.
+
+- **Same version line, next build** (for example rc-1 to rc-2, or the last release candidate to the release): the protocol is usually unchanged apart from its number. Confirm rather than assume: generate the vanilla data reports for both server jars and diff them.
+  - `java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports --output <dir>` writes `reports/packets.json`, `registries.json`, `blocks.json` and others.
+  - If the reports are identical, the change is the protocol number only (step 4a).
+- **Anything else changed**, or a new version line has started (for example the first snapshot after a release): do the full pass in step 4b.
+
+Mojang's jars have been unobfuscated since 26.1, so the network code can be read directly. Decompile both server jars (Vineflower works) and diff `net/minecraft/network/protocol/**`, `net/minecraft/network/codec/**`, `net/minecraft/core/component/**`, the entity data serializers and the particle types.
+
+### 4a. Protocol number only
+
+- Update the snapshot number (or, for a release, confirm the release number) in the version's `register(...)` line in `ProtocolVersion.java`.
+- One build accepts one snapshot number. Moving to a newer build drops the older pre-release clients, which is fine.
+
+### 4b. Real protocol changes
+
+Follow the shape of the newest existing module under `common/src/main/java/com/viaversion/viaversion/protocols/` and of the commit that added it (`git log --diff-filter=A -- <that directory>`). The 26.3 to 26.4 commit touched these places, which is the checklist for a new version:
+
+- `api/.../protocol/version/ProtocolVersion.java`: register the version.
+- `common/.../protocol/ProtocolManagerImpl.java`: register the new protocol class.
+- `api/.../type/types/version/VersionedTypes.java`: add the versioned types entry.
+- `common/.../protocols/v<old>to<new>/`: the protocol class, packet enums for any changed packet IDs, rewriters (block, item, entity, particle, tag, command, component) and storage.
+- `api/.../minecraft/entities/EntityTypes<new>.java`: when the entity list or hierarchy changed.
+- `api/.../minecraft/data/StructuredDataKey.java` and `api/.../minecraft/item/data/**`: when item data components changed shape.
+- `api/.../type/types/**`: when a wire format changed (chunks, particles and so on).
+- `common/.../protocol/shared_registration/def/*Registrations.java` and the shared `rewriter/` classes: when a shared packet handler needs a version split.
+- `common/src/main/resources/assets/viaversion/data/`: the mapping files (below).
+- `gradle.properties`: `projectVersion` (keep the `-mc<version>-SNAPSHOT` form) and `mcVersionRange`.
+- A unit test next to the existing ones for anything with real logic.
+
+Mapping files come from the [ViaVersion/Mappings](https://github.com/ViaVersion/Mappings) generator. Read that repo's README at the time and follow it, since its steps change; in outline, it builds a generator jar, produces `mapping-<version>.json` from a server jar, takes a hand-filled diff file for anything renamed or removed, and compiles the result into the `.nbt` files this repo ships. Check first whether upstream's Mappings repo already has files for the target, and use those if so.
+
+Remember the direction: this plugin lets a **newer client** join an **older server**. The server never sends content that only exists in the new version, so the job is remapping IDs and packet layouts, not inventing fallbacks for new blocks or mobs. Packets the new client sends that the old server does not know must be translated or cancelled.
+
+### 5. Build
+
+- `./gradlew build` runs the unit tests and writes the jar to `build/libs/`.
+- The wrapper needs JDK 17 or newer.
+- On the maintainer's Windows machine, Gradle only starts with `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=C:\Users\Public\udtmp` set, using JDK 21 for Gradle. Minecraft 26.x itself needs JDK 25.
+
+### 6. Test with a real client
+
+No bot library supports a brand-new snapshot, so test with the real game. Keep all of this in a scratch directory outside the repo; do not commit scripts, jars or worlds.
+
+**Server**
+
+- Use Paper for the latest **released** Minecraft version (the newest version this fork translates from), downloaded from the PaperMC Fill v3 API with its checksum verified.
+- `server.properties`: `online-mode=false`, `server-ip=127.0.0.1`, a non-default port, `white-list=false`, RCON enabled on another port, a flat world.
+- The only plugin is the freshly built jar. Confirm the log shows ViaVersion loading and detecting the server version.
+
+**Client**
+
+- Download the target version's client jar, libraries and assets using its version JSON from the Mojang manifest, verifying each SHA-1. Windows native jars go on the classpath like any other library.
+- Launch `net.minecraft.client.main.Main` directly with a made-up `--username`, `--accessToken 0`, a `--gameDir` of its own, `--assetsDir`, `--assetIndex`, and `--quickPlayMultiplayer 127.0.0.1:<port>`. An offline-mode server accepts this without a real account.
+- Before the first launch, write `options.txt` in the game directory with `onboardAccessibility:false` and `skipMultiplayerWarning:true`. Without them the client sits on the "Welcome" screen and never connects.
+- The client build must match the snapshot number registered in step 4. A mismatched build is refused.
+
+**Tour (drive it over RCON, checking after each stage that the player is still listed by `list`)**
+
+- Put the player in creative at a known spot.
+- Place every block, summon every entity type, show every particle, give every item. Take the name lists from the client jar (`assets/minecraft/blockstates`, `items`, `particles`, and the `entity.minecraft.*` keys in `lang/en_us.json`).
+- Particles that need options (dust, block, item, vibration, trail, entity_effect and similar) must be sent with valid options, or the server rejects them and they go untested.
+- Give items with custom components: custom model data, custom name with a font, lore, consumable, food, equippable, tooltip display, armour trim, written book, fireworks, player head.
+- UI packets: title, action bar, boss bar, sidebar scoreboard, team colour, clickable chat, effects, sounds, weather, world border.
+- Teleport to the Nether, the End and back, then kill the player. Do the kill **last**: a dead player cannot be respawned over RCON, and particles are not sent to a dead player.
+
+**Pass criteria**
+
+- The client stays connected through every stage.
+- The server log has no ViaVersion warnings or errors after the join.
+- The client log has no decode errors or disconnects after "Connecting to". Authentication and Realms errors before that are expected with a fake token.
+- The only commands the server rejects are for content that exists only in the new version.
+- A screenshot of the game window shows the world, entities and HUD rendering.
+
+Also say what the tour does not cover: inventory clicks, menus, movement, combat, resource packs, proxies and online-mode encryption.
+
+### 7. Ship
+
+- Commit, push `main`, and confirm the `Build` workflow run is green and uploaded the `Artifacts` artifact. Start it with `gh workflow run Build --ref main` if a push did not trigger it.
+- Stop the test server and close the test client.
+- Report: the target build and protocol numbers, whether upstream was rebased in, what changed, the tour results, what was not tested, and the link to the build.
+
+## Known limitations of the current code
+
+- **Encryption.** 26.4 replaced the login key exchange, and the 26.3 to 26.4 module disconnects a new client when the server requests encryption. It therefore only works for offline-mode backends behind a proxy that itself supports the client's version. Do not try to fix this without being asked.
+
+## Borrowing someone else's work
+
+Other forks in the ViaVersion network often have a new version working first. Using one as a base is fine, after checking it:
+
+- Diff it against upstream at its merge base and pin the exact commit hash.
+- Build scripts, the Gradle wrapper, dependencies and CI files must be unchanged, or every change understood.
+- Added code should import only ViaVersion, Netty, fastutil, `java.util` and test libraries. Look for network, file, process, reflection, class-loading and crypto use, hidden characters, and anything keyed to a specific player name, UUID or address.
+- Binary data files must be plain NBT with registry names only.
+- Keep the original author's commits and authorship in the history.
+
+## History
+
+- The 26.4 support is based on MWHunter's `feat/26.4` branch at commit `a255a0956` (audited), plus a protocol number change for rc-2.
