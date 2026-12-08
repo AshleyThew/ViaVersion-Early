@@ -96,6 +96,25 @@ public class SessionServiceHookTest {
     }
 
     @Test
+    void testRecordReadThroughFields() throws ReflectiveOperationException {
+        // Remapped servers (Spigot 1.19 to 1.21): the Services record has fields like a, b, c and accessors that do not match
+        // their components, so the record is taken apart through its fields and rebuilt with its canonical constructor
+        final ModernService service = new ModernService();
+        final RemappedServices original = new RemappedServices(7, service, "kept");
+        final RemappedOwner owner = new RemappedOwner(original);
+        final ServerIdMappings mappings = new ServerIdMappings();
+        Assertions.assertEquals(1, SessionServiceHook.install(owner, mappings));
+        Assertions.assertNotSame(original, owner.services);
+        Assertions.assertEquals(7, owner.services.a());
+        Assertions.assertEquals("kept", owner.services.c());
+        Assertions.assertNotSame(service, owner.services.b());
+
+        mappings.register(SERVER_SIDE, CLIENT_SIDE);
+        Assertions.assertEquals("Notch", owner.services.b().hasJoinedServer("Notch", SERVER_SIDE, null));
+        Assertions.assertEquals(List.of(CLIENT_SIDE), service.serverIds);
+    }
+
+    @Test
     void testNoSessionService() {
         Assertions.assertThrows(NoSuchFieldException.class, () -> SessionServiceHook.install(new Object() {
             private final String name = "server";
@@ -211,6 +230,22 @@ public class SessionServiceHookTest {
     }
 
     record Services(ModernSessionService sessionService, String other) {
+    }
+
+    record RemappedServices(int a, ModernSessionService b, String c) {
+
+        // Another constructor taking fewer values, which must not be picked
+        RemappedServices(final String c) {
+            this(0, null, c);
+        }
+    }
+
+    static final class RemappedOwner {
+        private final RemappedServices services;
+
+        RemappedOwner(final RemappedServices services) {
+            this.services = services;
+        }
     }
 
     static class RecordOwner {

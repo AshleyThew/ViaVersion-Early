@@ -24,7 +24,6 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
-import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -66,7 +65,8 @@ public final class SessionServiceHook {
                     field.set(owner, wrap(type, service, mappings));
                     installed++;
                 }
-            } else if (type.isRecord() && hasSessionServiceComponent(type)) {
+            } else if (Record.class.isAssignableFrom(type) && hasSessionServiceField(type)) {
+                // Not Class#isRecord, which also needs the record attribute that remapping might not keep
                 field.setAccessible(true);
                 final Object holder = field.get(owner);
                 if (holder != null) {
@@ -119,23 +119,46 @@ public final class SessionServiceHook {
     }
 
     private static Object wrapRecord(final Object record, final ServerIdMappings mappings) throws ReflectiveOperationException {
-        final RecordComponent[] components = record.getClass().getRecordComponents();
-        final Class<?>[] types = new Class<?>[components.length];
-        final Object[] values = new Object[components.length];
-        for (int i = 0; i < components.length; i++) {
-            final RecordComponent component = components[i];
-            final Method accessor = component.getAccessor();
-            accessor.setAccessible(true);
-            types[i] = component.getType();
-            values[i] = accessor.invoke(record);
+        // Read through the fields, which are declared in component order: on remapped servers the accessors
+        // are not named after their components, so RecordComponent#getAccessor returns null there
+        final List<Field> fields = instanceFields(record.getClass());
+        final Class<?>[] types = new Class<?>[fields.size()];
+        final Object[] values = new Object[fields.size()];
+        for (int i = 0; i < types.length; i++) {
+            final Field field = fields.get(i);
+            field.setAccessible(true);
+            types[i] = field.getType();
+            values[i] = field.get(record);
             if (values[i] != null && isSessionService(types[i])) {
                 values[i] = wrap(types[i], values[i], mappings);
             }
         }
 
-        final Constructor<?> constructor = record.getClass().getDeclaredConstructor(types);
+        final Constructor<?> constructor = canonicalConstructor(record.getClass(), types);
         constructor.setAccessible(true);
         return constructor.newInstance(values);
+    }
+
+    private static Constructor<?> canonicalConstructor(final Class<?> type, final Class<?>[] types) throws NoSuchMethodException {
+        try {
+            return type.getDeclaredConstructor(types);
+        } catch (final NoSuchMethodException e) {
+            // Fall back to any constructor taking the field values in order
+            for (final Constructor<?> constructor : type.getDeclaredConstructors()) {
+                final Class<?>[] parameterTypes = constructor.getParameterTypes();
+                if (parameterTypes.length != types.length) {
+                    continue;
+                }
+                boolean matches = true;
+                for (int i = 0; i < types.length && matches; i++) {
+                    matches = parameterTypes[i].isAssignableFrom(types[i]);
+                }
+                if (matches) {
+                    return constructor;
+                }
+            }
+            throw e;
+        }
     }
 
     static Object wrap(final Class<?> serviceInterface, final Object service, final ServerIdMappings mappings) {
@@ -156,9 +179,9 @@ public final class SessionServiceHook {
         return false;
     }
 
-    private static boolean hasSessionServiceComponent(final Class<?> recordType) {
-        for (final RecordComponent component : recordType.getRecordComponents()) {
-            if (isSessionService(component.getType())) {
+    private static boolean hasSessionServiceField(final Class<?> recordType) {
+        for (final Field field : instanceFields(recordType)) {
+            if (isSessionService(field.getType())) {
                 return true;
             }
         }
