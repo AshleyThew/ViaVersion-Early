@@ -59,8 +59,15 @@ import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
+import com.viaversion.nbt.tag.Tag;
+import com.viaversion.viaversion.api.protocol.ProtocolPathEntry;
+import com.viaversion.viaversion.protocols.v1_20_3to1_20_5.data.Enchantments1_20_5;
+import com.viaversion.viaversion.protocols.v1_20_5to1_21.Protocol1_20_5To1_21;
+import com.viaversion.viaversion.rewriter.RegistryDataRewriter;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -271,6 +278,89 @@ class Protocol26_4Test extends PlatformTestBase {
         Assertions.assertNotNull(inlineSounds);
         Assertions.assertEquals("minecraft:block.note_block.harp", inlineSounds.get(0).getString("sound_id"));
         Assertions.assertEquals("minecraft:intentionally_empty", inlineSounds.get(1).getString("sound_id"));
+    }
+
+    @Test
+    void testMatchBlockEnchantmentTerm() {
+        // The channeling hit_block requirements the way 26.3 sends them
+        final CompoundTag matchBlock = new CompoundTag();
+        matchBlock.putString("type", "minecraft:match_block");
+        matchBlock.putString("blocks", "minecraft:lightning_rod");
+        final CompoundTag weather = new CompoundTag();
+        weather.putString("type", "minecraft:weather_check");
+        weather.putBoolean("thundering", true);
+        final ListTag<CompoundTag> terms = new ListTag<>(CompoundTag.class);
+        terms.add(weather);
+        terms.add(matchBlock);
+        final CompoundTag requirements = new CompoundTag();
+        requirements.putString("type", "minecraft:all_of");
+        requirements.put("terms", terms);
+        final CompoundTag hitBlock = new CompoundTag();
+        hitBlock.put("requirements", requirements);
+        final ListTag<CompoundTag> hitBlockEffects = new ListTag<>(CompoundTag.class);
+        hitBlockEffects.add(hitBlock);
+        final CompoundTag effects = new CompoundTag();
+        effects.put("minecraft:hit_block", hitBlockEffects);
+        final CompoundTag channeling = new CompoundTag();
+        channeling.put("effects", effects);
+
+        protocol().getRegistryDataRewriter().handle(connection(), "minecraft:enchantment", new RegistryEntry[]{new RegistryEntry("minecraft:channeling", channeling)});
+        Assertions.assertEquals("minecraft:match_block", matchBlock.getString("type"));
+        Assertions.assertEquals("minecraft:lightning_rod", matchBlock.getString("blocks"));
+        Assertions.assertFalse(matchBlock.contains("effects"), "a condition, not an effect");
+    }
+
+    @Test
+    void testBundledEnchantmentConditions() {
+        // Older servers get the 1.21 enchantments from Via, rewritten by every protocol up to 26.4
+        final List<ProtocolPathEntry> path = new ArrayList<>(Via.getManager().getProtocolManager().getProtocolPath(ProtocolVersion.v26_4, ProtocolVersion.v1_21));
+        path.sort((a, b) -> a.outputProtocolVersion().newerThan(b.outputProtocolVersion()) ? 1 : -1);
+        final TestConnection connection = new TestConnection();
+        connection.getProtocolInfo().setProtocolVersion(ProtocolVersion.v26_4);
+        connection.getProtocolInfo().setServerProtocolVersion(ProtocolVersion.v1_21);
+        final ProtocolPipelineImpl pipeline = new ProtocolPipelineImpl(connection);
+        for (final ProtocolPathEntry entry : path) {
+            pipeline.add(entry.protocol());
+        }
+
+        final RegistryEntry[] entries = new RegistryEntry[Enchantments1_20_5.ENCHANTMENTS.size()];
+        for (int i = 0; i < entries.length; i++) {
+            entries[i] = new RegistryEntry(Enchantments1_20_5.idToKey(i), Protocol1_20_5To1_21.MAPPINGS.enchantment(i));
+        }
+        RegistryEntry[] rewritten = entries;
+        for (final ProtocolPathEntry entry : path) {
+            if (entry.protocol().getRegistryDataRewriter() instanceof final RegistryDataRewriter rewriter) {
+                rewritten = rewriter.handle(connection, "minecraft:enchantment", rewritten);
+            }
+        }
+
+        for (final RegistryEntry entry : rewritten) {
+            assertConditions(entry.key(), entry.tag(), false);
+        }
+        final CompoundTag channeling = (CompoundTag) Arrays.stream(rewritten).filter(entry -> Key.equals(entry.key(), "channeling")).findFirst().orElseThrow().tag();
+        final CompoundTag hitBlock = channeling.getCompoundTag("effects").getListTag("minecraft:hit_block", CompoundTag.class).get(0);
+        final ListTag<CompoundTag> terms = hitBlock.getCompoundTag("requirements").getListTag("terms", CompoundTag.class);
+        Assertions.assertEquals("minecraft:match_block", terms.get(3).getString("type"));
+        Assertions.assertEquals("minecraft:lightning_rod", terms.get(3).getString("blocks"));
+        Assertions.assertEquals(2, hitBlock.getCompoundTag("effect").getListTag("effects").size());
+    }
+
+    // Conditions are under requirements, term and terms; all_of and any_of conditions need their terms
+    private static void assertConditions(final String enchantment, final Tag tag, final boolean condition) {
+        if (tag instanceof final ListTag<?> listTag) {
+            for (final Tag element : listTag) {
+                assertConditions(enchantment, element, condition);
+            }
+        } else if (tag instanceof final CompoundTag compoundTag) {
+            final String type = compoundTag.getString("type");
+            if (condition && (Key.equals(type, "all_of") || Key.equals(type, "any_of"))) {
+                Assertions.assertNotNull(compoundTag.getListTag("terms"), enchantment + " has a condition without terms: " + compoundTag);
+            }
+            for (final Map.Entry<String, Tag> entry : compoundTag.entrySet()) {
+                final String key = entry.getKey();
+                assertConditions(enchantment, entry.getValue(), key.equals("requirements") || key.equals("term") || key.equals("terms"));
+            }
+        }
     }
 
     @Test

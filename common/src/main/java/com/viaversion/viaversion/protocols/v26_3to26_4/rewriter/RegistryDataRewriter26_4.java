@@ -52,6 +52,17 @@ public final class RegistryDataRewriter26_4 extends RegistryDataRewriter {
     }
 
     @Override
+    public void updateEnchantmentTerm(final CompoundTag term) {
+        // Both versions know match_block terms, which the base rewriter would replace by an empty all_of effect
+        // that is no valid condition. 26.3 turns the block_state_property terms of older servers into them
+        if (Key.equals(term.getString("type"), "match_block")) {
+            updateType(term, "blocks", protocol.getMappingData().getFullBlockMappings());
+            return;
+        }
+        super.updateEnchantmentTerm(term);
+    }
+
+    @Override
     protected void handleParticleData(final CompoundTag particleData) {
         final String type = particleData != null ? particleData.getString("type") : null;
         if (type != null && Key.equals(type, "item_snowball")) {
