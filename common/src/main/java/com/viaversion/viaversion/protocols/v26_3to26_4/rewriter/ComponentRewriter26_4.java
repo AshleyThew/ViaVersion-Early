@@ -17,13 +17,25 @@
  */
 package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
 
+import com.viaversion.nbt.tag.CompoundTag;
+import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
 import com.viaversion.viaversion.rewriter.text.NBTComponentRewriter;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 public final class ComponentRewriter26_4 extends NBTComponentRewriter<ClientboundPacket26_3> {
 
     public ComponentRewriter26_4(final Protocol26_3To26_4 protocol) {
         super(protocol);
+    }
+
+    @Override
+    protected void handleShowItem(final UserConnection connection, final CompoundTag itemTag, @Nullable final CompoundTag componentsTag) {
+        super.handleShowItem(connection, itemTag, componentsTag);
+        if (componentsTag != null) {
+            // The empty sound event was removed, such as from instruments, jukebox songs and consume effects
+            BlockItemPacketRewriter26_4.replaceEmptySounds(componentsTag, false);
+        }
     }
 }

@@ -20,6 +20,9 @@ package com.viaversion.viaversion.protocols.v26_3to26_4.data;
 import com.viaversion.viaversion.api.minecraft.chunks.ChunkSection;
 import com.viaversion.viaversion.api.minecraft.chunks.DataPalette;
 import com.viaversion.viaversion.api.minecraft.chunks.DataPaletteImpl;
+import com.viaversion.viaversion.util.CompactArrayUtil;
+import com.viaversion.viaversion.util.MathUtil;
+import java.util.Arrays;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
@@ -37,6 +40,20 @@ public final class BlockBiomes26_4 {
     private static final int PADDED_COUNT = PADDED * PADDED * PADDED;
     private static final long LCG_MULTIPLIER = 6364136223846793005L;
     private static final long LCG_INCREMENT = 1442695040888963407L;
+    // Offset of each corner from the one with the lowest coordinates, in the corner order of vanilla
+    private static final int[] CORNER_OFFSETS = new int[8];
+    // Fraction of a cell a block is at, by its position in the cell
+    private static final double[] FRACTS = {0 / 4.0, 1 / 4.0, 2 / 4.0, 3 / 4.0};
+    private static final int X_SQUARES = 0;
+    private static final int Y_SQUARES = 32;
+    private static final int Z_SQUARES = 64;
+    private static final int SQUARES = 96;
+
+    static {
+        for (int i = 0; i < 8; i++) {
+            CORNER_OFFSETS[i] = ((i >> 1 & 1) * PADDED + (i & 1)) * PADDED + (i >> 2 & 1);
+        }
+    }
 
     private BlockBiomes26_4() {
     }
@@ -61,6 +78,11 @@ public final class BlockBiomes26_4 {
         final double[] fiddleX = new double[PADDED_COUNT];
         final double[] fiddleY = new double[PADDED_COUNT];
         final double[] fiddleZ = new double[PADDED_COUNT];
+        final double[] squares = new double[SQUARES];
+        final byte[] blockCells = new byte[ChunkSection.SIZE];
+        final int[] cellIndexes = new int[PADDED_COUNT];
+        final int[] paletteIds = new int[PADDED_COUNT];
+        final byte[] indexes = new byte[ChunkSection.SIZE];
         final int minCellX = chunkX << 2;
         final int minCellZ = chunkZ << 2;
         for (int section = 0; section < sections; section++) {
@@ -72,60 +94,10 @@ public final class BlockBiomes26_4 {
                 continue;
             }
 
-            final DataPaletteImpl palette = new DataPaletteImpl(ChunkSection.SIZE, center[section].size());
             final int minCellY = (minSection + section) << 2;
             fillFiddles(seed, minCellX, minCellY, minCellZ, fiddleX, fiddleY, fiddleZ);
-            int lastBiome = -1;
-            int lastIndex = -1;
-            for (int y = 0; y < 16; y++) {
-                final int absY = y - 2;
-                final int parentY = absY >> 2;
-                final double fractY = (absY & 3) / 4.0;
-                for (int z = 0; z < 16; z++) {
-                    final int absZ = z - 2;
-                    final int parentZ = absZ >> 2;
-                    final double fractZ = (absZ & 3) / 4.0;
-                    for (int x = 0; x < 16; x++) {
-                        final int absX = x - 2;
-                        final int parentX = absX >> 2;
-
-                        // Index of the corner with the lowest coordinates, the other corners are one cell further on each axis
-                        final int corner = ((parentY + 1) * PADDED + parentZ + 1) * PADDED + parentX + 1;
-                        final int first = cells[corner];
-                        boolean uniform = true;
-                        for (int i = 1; i < 8 && uniform; i++) {
-                            uniform = cells[corner + cornerOffset(i)] == first;
-                        }
-
-                        final int biome;
-                        if (uniform) {
-                            biome = first;
-                        } else {
-                            final double fractX = (absX & 3) / 4.0;
-                            int closest = 0;
-                            double closestDistance = Double.POSITIVE_INFINITY;
-                            for (int i = 0; i < 8; i++) {
-                                final int cell = corner + cornerOffset(i);
-                                final double distanceX = (i & 4) == 0 ? fractX : fractX - 1.0;
-                                final double distanceY = (i & 2) == 0 ? fractY : fractY - 1.0;
-                                final double distanceZ = (i & 1) == 0 ? fractZ : fractZ - 1.0;
-                                final double distance = square(distanceZ + fiddleZ[cell]) + square(distanceY + fiddleY[cell]) + square(distanceX + fiddleX[cell]);
-                                if (closestDistance > distance) {
-                                    closest = i;
-                                    closestDistance = distance;
-                                }
-                            }
-                            biome = cells[corner + cornerOffset(closest)];
-                        }
-                        if (biome != lastBiome) {
-                            lastBiome = biome;
-                            lastIndex = paletteIndex(palette, biome);
-                        }
-                        palette.setPaletteIndexAt(y << 8 | z << 4 | x, lastIndex);
-                    }
-                }
-            }
-            blockBiomes[section] = palette;
+            fillBlockCells(cells, fiddleX, fiddleY, fiddleZ, squares, blockCells);
+            blockBiomes[section] = palette(cells, blockCells, cellIndexes, paletteIds, indexes);
         }
         return blockBiomes;
     }
@@ -167,21 +139,165 @@ public final class BlockBiomes26_4 {
         return false;
     }
 
-    private static int paletteIndex(final DataPaletteImpl palette, final int biome) {
-        // Only ever a handful of biomes
-        final int size = palette.size();
-        for (int i = 0; i < size; i++) {
-            if (palette.idByIndex(i) == biome) {
-                return i;
-            }
+    /**
+     * Returns whether any of the cells a neighbouring chunk reads from a chunk differ between two versions of its cells.
+     * Only then do the block biomes of that neighbour change with them.
+     *
+     * @param oldCells previous biome cell palettes of the chunk
+     * @param newCells new biome cell palettes of the chunk
+     * @param offsetX  x offset of the neighbour, -1 to 1
+     * @param offsetZ  z offset of the neighbour, -1 to 1
+     * @return true if the block biomes of the neighbour have to be resolved again
+     */
+    public static boolean bordersChanged(final DataPalette[] oldCells, final DataPalette[] newCells, final int offsetX, final int offsetZ) {
+        if (oldCells.length != newCells.length) {
+            return true;
         }
 
-        palette.addId(biome);
-        return size;
+        for (int section = 0; section < newCells.length; section++) {
+            final DataPalette oldSection = oldCells[section];
+            final DataPalette newSection = newCells[section];
+            if (oldSection.size() == 1 && newSection.size() == 1) {
+                if (oldSection.idByIndex(0) != newSection.idByIndex(0)) {
+                    return true;
+                }
+                continue;
+            }
+
+            for (int y = 0; y < CELLS; y++) {
+                for (int i = 0; i < CELLS; i++) {
+                    // Cells of the chunk next to the neighbour
+                    final int x = offsetX == 0 ? i : offsetX < 0 ? 0 : CELLS - 1;
+                    final int z = offsetZ == 0 ? i : offsetZ < 0 ? 0 : CELLS - 1;
+                    final int index = y << 4 | z << 2 | x;
+                    if (oldSection.idAt(index) != newSection.idAt(index)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
-    private static int cornerOffset(final int corner) {
-        return ((corner >> 1 & 1) * PADDED + (corner & 1)) * PADDED + (corner >> 2 & 1);
+    /**
+     * Resolves the cell every block takes its biome from. Blocks are walked by the eight cells around them, as all blocks
+     * between the same cells only differ in how far they are into the cell on each axis.
+     */
+    private static void fillBlockCells(final int[] cells, final double[] fiddleX, final double[] fiddleY, final double[] fiddleZ,
+                                       final double[] squares, final byte[] blockCells) {
+        final double[] partial = new double[8];
+        for (int parentY = -1; parentY < CELLS; parentY++) {
+            final int minY = Math.max(0, (parentY << 2) + 2);
+            final int maxY = Math.min(16, (parentY << 2) + 6);
+            for (int parentZ = -1; parentZ < CELLS; parentZ++) {
+                final int minZ = Math.max(0, (parentZ << 2) + 2);
+                final int maxZ = Math.min(16, (parentZ << 2) + 6);
+                for (int parentX = -1; parentX < CELLS; parentX++) {
+                    final int minX = Math.max(0, (parentX << 2) + 2);
+                    final int maxX = Math.min(16, (parentX << 2) + 6);
+
+                    // Index of the corner with the lowest coordinates, the other corners are one cell further on each axis
+                    final int corner = ((parentY + 1) * PADDED + parentZ + 1) * PADDED + parentX + 1;
+                    final int first = cells[corner];
+                    boolean uniform = true;
+                    for (int i = 1; i < 8 && uniform; i++) {
+                        uniform = cells[corner + CORNER_OFFSETS[i]] == first;
+                    }
+
+                    if (uniform) {
+                        for (int y = minY; y < maxY; y++) {
+                            for (int z = minZ; z < maxZ; z++) {
+                                final int row = y << 8 | z << 4;
+                                for (int x = minX; x < maxX; x++) {
+                                    blockCells[row | x] = (byte) corner;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    // Squared distance on each axis to every corner, for each of the four positions a block can have in a cell
+                    for (int i = 0; i < 8; i++) {
+                        final int cell = corner + CORNER_OFFSETS[i];
+                        for (int fract = 0; fract < 4; fract++) {
+                            final double distanceX = (i & 4) == 0 ? FRACTS[fract] : FRACTS[fract] - 1.0;
+                            final double distanceY = (i & 2) == 0 ? FRACTS[fract] : FRACTS[fract] - 1.0;
+                            final double distanceZ = (i & 1) == 0 ? FRACTS[fract] : FRACTS[fract] - 1.0;
+                            squares[X_SQUARES + i * 4 + fract] = square(distanceX + fiddleX[cell]);
+                            squares[Y_SQUARES + i * 4 + fract] = square(distanceY + fiddleY[cell]);
+                            squares[Z_SQUARES + i * 4 + fract] = square(distanceZ + fiddleZ[cell]);
+                        }
+                    }
+
+                    for (int y = minY; y < maxY; y++) {
+                        final int fractY = (y - 2) & 3;
+                        for (int z = minZ; z < maxZ; z++) {
+                            final int fractZ = (z - 2) & 3;
+                            // Added up in the same order as vanilla, z and y first, so the distances are exactly the same
+                            for (int i = 0; i < 8; i++) {
+                                partial[i] = squares[Z_SQUARES + i * 4 + fractZ] + squares[Y_SQUARES + i * 4 + fractY];
+                            }
+
+                            final int row = y << 8 | z << 4;
+                            for (int x = minX; x < maxX; x++) {
+                                final int fractX = (x - 2) & 3;
+                                int closest = 0;
+                                double closestDistance = Double.POSITIVE_INFINITY;
+                                for (int i = 0; i < 8; i++) {
+                                    final double distance = partial[i] + squares[X_SQUARES + i * 4 + fractX];
+                                    if (closestDistance > distance) {
+                                        closest = i;
+                                        closestDistance = distance;
+                                    }
+                                }
+                                blockCells[row | x] = (byte) (corner + CORNER_OFFSETS[closest]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Builds the palette of a section from the cell every block takes its biome from, with the biomes in the order they first appear.
+     */
+    private static DataPalette palette(final int[] cells, final byte[] blockCells, final int[] cellIndexes, final int[] paletteIds, final byte[] indexes) {
+        Arrays.fill(cellIndexes, -1);
+        int size = 0;
+        for (int i = 0; i < ChunkSection.SIZE; i++) {
+            final int cell = blockCells[i] & 0xFF;
+            int index = cellIndexes[cell];
+            if (index == -1) {
+                // Only ever a handful of biomes
+                final int biome = cells[cell];
+                index = 0;
+                while (index < size && paletteIds[index] != biome) {
+                    index++;
+                }
+                if (index == size) {
+                    paletteIds[size++] = biome;
+                }
+                cellIndexes[cell] = index;
+            }
+            indexes[i] = (byte) index;
+        }
+
+        final DataPaletteImpl palette = new DataPaletteImpl(ChunkSection.SIZE, size);
+        for (int i = 0; i < size; i++) {
+            palette.addId(paletteIds[i]);
+        }
+        if (size == 1) {
+            return palette;
+        }
+
+        // Packed with the bits the palette is written with, so writing it does not pack it again
+        final int bitsPerValue = Math.max(1, MathUtil.ceilLog2(size));
+        final int valuesPerLong = 64 / bitsPerValue;
+        final long[] values = new long[(ChunkSection.SIZE + valuesPerLong - 1) / valuesPerLong];
+        CompactArrayUtil.packWithPadding(indexes, values, bitsPerValue);
+        palette.setPaletteIndexes(values, bitsPerValue, valuesPerLong);
+        return palette;
     }
 
     /**

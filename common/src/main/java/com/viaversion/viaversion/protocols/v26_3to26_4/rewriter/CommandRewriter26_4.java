@@ -23,7 +23,9 @@ import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket2
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
 import com.viaversion.viaversion.rewriter.CommandRewriter;
 import com.viaversion.viaversion.util.Key;
+import java.util.Arrays;
 import java.util.Set;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
  * Arguments and suggestion providers are serialized through registries as of 26.4.
@@ -36,8 +38,15 @@ public final class CommandRewriter26_4 extends CommandRewriter<ClientboundPacket
     private static final Set<String> CONTEXT_ARGUMENT_TYPES = Set.of(
         "loot_table", "loot_predicate", "loot_modifier", "context_float_provider", "context_int_provider", "slot_source"
     );
-    // Has every context parameter, older servers don't tell which ones an argument may use
-    private static final int GENERIC_CONTEXT_KEY_SET = 1;
+    // Ids in the context key set registry
+    private static final int CHEST_CONTEXT_KEY_SET = 2;
+    private static final int COMMAND_PREDICATE_CONTEXT_KEY_SET = 3;
+    private static final int COMMAND_MODIFIER_CONTEXT_KEY_SET = 4;
+    private static final int COMMAND_SLOT_SOURCE_CONTEXT_KEY_SET = 5;
+    private static final int COMMAND_COMPUTE_DEFAULT_CONTEXT_KEY_SET = 6;
+    private static final int COMMAND_COMPUTE_POSITION_CONTEXT_KEY_SET = 7;
+    private static final int COMMAND_COMPUTE_ENTITY_CONTEXT_KEY_SET = 8;
+    private static final int FISHING_CONTEXT_KEY_SET = 11;
     private static final byte ARGUMENT_NODE = 2;
     private static final byte REDIRECT_FLAG = 0x08;
     private static final byte CUSTOM_SUGGESTIONS_FLAG = 0x10;
@@ -49,9 +58,17 @@ public final class CommandRewriter26_4 extends CommandRewriter<ClientboundPacket
     @Override
     public void handle1_19(final PacketWrapper wrapper) {
         final int size = wrapper.passthrough(Types.VAR_INT);
+        // Which context an argument uses depends on the command it is part of
+        final String[] names = new String[size];
+        final int[] parents = new int[size];
+        Arrays.fill(parents, -1);
         for (int i = 0; i < size; i++) {
             final byte flags = wrapper.passthrough(Types.BYTE);
-            wrapper.passthrough(Types.VAR_INT_ARRAY_PRIMITIVE); // Children indices
+            for (final int child : wrapper.passthrough(Types.VAR_INT_ARRAY_PRIMITIVE)) {
+                if (child >= 0 && child < size && parents[child] == -1) {
+                    parents[child] = i;
+                }
+            }
             if ((flags & REDIRECT_FLAG) != 0) {
                 wrapper.passthrough(Types.VAR_INT); // Redirect node index
             }
@@ -61,7 +78,7 @@ public final class CommandRewriter26_4 extends CommandRewriter<ClientboundPacket
                 continue;
             }
 
-            wrapper.passthrough(Types.STRING); // Name
+            names[i] = wrapper.passthrough(Types.STRING);
             if (nodeType != ARGUMENT_NODE) {
                 continue;
             }
@@ -72,7 +89,7 @@ public final class CommandRewriter26_4 extends CommandRewriter<ClientboundPacket
                 // Unknown argument types fail the registry lookup of the client now, they can only be replaced
                 wrapper.write(Types.VAR_INT, mappedArgumentTypeId("greedy_string"));
             } else {
-                handleArgument(wrapper, namespacedArgumentType, Key.stripMinecraftNamespace(namespacedArgumentType));
+                handleArgument(wrapper, namespacedArgumentType, Key.stripMinecraftNamespace(namespacedArgumentType), parentName(names, parents, i, 1), parentName(names, parents, i, 2));
             }
 
             if ((flags & CUSTOM_SUGGESTIONS_FLAG) != 0) {
@@ -84,7 +101,10 @@ public final class CommandRewriter26_4 extends CommandRewriter<ClientboundPacket
         wrapper.passthrough(Types.VAR_INT); // Root node index
     }
 
-    private void handleArgument(final PacketWrapper wrapper, final String namespacedArgumentType, final String argumentType) {
+    private void handleArgument(
+        final PacketWrapper wrapper, final String namespacedArgumentType, final String argumentType,
+        @Nullable final String parentName, @Nullable final String grandparentName
+    ) {
         if (argumentType.equals("brigadier:string")) {
             // One argument type per string type instead of a property
             final int stringType = wrapper.read(Types.VAR_INT);
@@ -102,10 +122,45 @@ public final class CommandRewriter26_4 extends CommandRewriter<ClientboundPacket
         } else if (CENTERED_POSITION_ARGUMENT_TYPES.contains(argumentType)) {
             wrapper.write(Types.BOOLEAN, true); // Center integer coordinates, which older clients always do
         } else if (CONTEXT_ARGUMENT_TYPES.contains(argumentType)) {
-            wrapper.write(Types.VAR_INT, GENERIC_CONTEXT_KEY_SET);
+            wrapper.write(Types.VAR_INT, contextKeySetId(argumentType, parentName, grandparentName));
         } else {
             handleArgument(wrapper, namespacedArgumentType);
         }
+    }
+
+    /**
+     * Returns the id of the context key set vanilla gives an argument type, which depends on the command using it.
+     * Clients only store it, the server validates the argument against it.
+     *
+     * @param argumentType    argument type without namespace
+     * @param parentName      name of the parent node if known
+     * @param grandparentName name of the parent of the parent node if known
+     * @return context key set id
+     */
+    public static int contextKeySetId(final String argumentType, @Nullable final String parentName, @Nullable final String grandparentName) {
+        return switch (argumentType) {
+            case "loot_table" -> "fish".equals(parentName) ? FISHING_CONTEXT_KEY_SET : CHEST_CONTEXT_KEY_SET;
+            case "loot_predicate" -> COMMAND_PREDICATE_CONTEXT_KEY_SET;
+            case "loot_modifier" -> COMMAND_MODIFIER_CONTEXT_KEY_SET;
+            case "slot_source" -> COMMAND_SLOT_SOURCE_CONTEXT_KEY_SET;
+            default -> {
+                // The float and int providers of the compute subcommands, under a float or integer node
+                if ("computePos".equals(grandparentName)) {
+                    yield COMMAND_COMPUTE_POSITION_CONTEXT_KEY_SET;
+                } else if ("computeTarget".equals(grandparentName)) {
+                    yield COMMAND_COMPUTE_ENTITY_CONTEXT_KEY_SET;
+                }
+                yield COMMAND_COMPUTE_DEFAULT_CONTEXT_KEY_SET;
+            }
+        };
+    }
+
+    private static @Nullable String parentName(final String[] names, final int[] parents, final int node, final int levels) {
+        int parent = node;
+        for (int i = 0; i < levels && parent != -1; i++) {
+            parent = parents[parent];
+        }
+        return parent != -1 ? names[parent] : null;
     }
 
     private int suggestionTypeId(final String suggestionType) {

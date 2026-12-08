@@ -108,6 +108,7 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
     private boolean ignore1_20_5To1_21_4ClickItems;
     private boolean sendPlayerDetails;
     private boolean sendServerDetails;
+    private boolean translateOnlineModeLogin;
 
     public AbstractViaConfig(final File configFile, final Logger logger) {
         super(configFile, logger);
@@ -189,6 +190,7 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
         ignore1_20_5To1_21_4ClickItems = getBoolean("ignore-1_20_5-1_21_4-click-items", true);
         sendPlayerDetails = getBoolean("send-player-details", true);
         sendServerDetails = getBoolean("send-server-details", true);
+        translateOnlineModeLogin = getBoolean("translate-online-mode-login", true);
         packetTrackerConfig = loadRateLimitConfig(getSection("packet-limiter"), "%pps", 1);
         packetSizeTrackerConfig = loadRateLimitConfig(getSection("packet-size-limiter"), "%bps", 1024);
 
@@ -695,5 +697,10 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
     @Override
     public boolean sendServerDetails() {
         return sendServerDetails;
+    }
+
+    @Override
+    public boolean translateOnlineModeLogin() {
+        return translateOnlineModeLogin;
     }
 }
