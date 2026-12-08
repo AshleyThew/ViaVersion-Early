@@ -320,6 +320,41 @@ class Protocol26_4Test extends PlatformTestBase {
     }
 
     @Test
+    void testHostProperties() {
+        Assertions.assertEquals("play.example.com", Protocol26_3To26_4.stripHostProperties("play.example.com"));
+        Assertions.assertEquals("play.example.com", Protocol26_3To26_4.stripHostProperties("play.example.com?_o=example.com:25565&_id=player"));
+        Assertions.assertEquals("play.example.com", Protocol26_3To26_4.stripHostProperties("play.example.com?"));
+        Assertions.assertEquals("", Protocol26_3To26_4.stripHostProperties("?_o=example.com:25565"));
+
+        // What proxies and mod loaders add stays
+        Assertions.assertEquals("play.example.com\0FML3\0", Protocol26_3To26_4.stripHostProperties("play.example.com?_o=example.com:25565\0FML3\0"));
+        Assertions.assertEquals("play.example.com\u0000127.0.0.1\u0000uuid\u0000[{\"name\":\"a?b\"}]",
+            Protocol26_3To26_4.stripHostProperties("play.example.com?_o=x:1\u0000127.0.0.1\u0000uuid\u0000[{\"name\":\"a?b\"}]"));
+        Assertions.assertEquals("play.example.com\0a?b", Protocol26_3To26_4.stripHostProperties("play.example.com\0a?b"));
+
+        // Older servers do not read more than 255 characters
+        final String longHost = "a".repeat(300);
+        Assertions.assertEquals(255, Protocol26_3To26_4.stripHostProperties(longHost + "?_o=x:1").length());
+        Assertions.assertEquals(longHost, Protocol26_3To26_4.stripHostProperties(longHost));
+        Assertions.assertEquals(longHost + "\0FML3\0", Protocol26_3To26_4.stripHostProperties(longHost + "?_o=x:1\0FML3\0"));
+
+        // In the handshake itself
+        final ByteBuf out = transform(connection(), Direction.SERVERBOUND, State.HANDSHAKE, 0, buf -> {
+            Types.VAR_INT.writePrimitive(buf, 778);
+            Types.STRING.write(buf, "play.example.com?_o=example.com:25565\0FML3\0");
+            buf.writeShort(25565);
+            Types.VAR_INT.writePrimitive(buf, 2);
+        });
+        Assertions.assertNotNull(out);
+        Assertions.assertEquals(0, Types.VAR_INT.readPrimitive(out));
+        Assertions.assertEquals(778, Types.VAR_INT.readPrimitive(out));
+        Assertions.assertEquals("play.example.com\0FML3\0", Types.STRING.read(out));
+        Assertions.assertEquals(25565, out.readUnsignedShort());
+        Assertions.assertEquals(2, Types.VAR_INT.readPrimitive(out));
+        Assertions.assertEquals(0, out.readableBytes());
+    }
+
+    @Test
     void testPoiTypes() {
         // test_instance and lightning_rod swapped ids, the rest stays
         for (final int[] poiType : new int[][]{{19, 20}, {20, 19}, {18, 18}}) {

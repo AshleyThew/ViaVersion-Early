@@ -36,6 +36,7 @@ import com.viaversion.viaversion.api.type.types.version.Types26_1;
 import com.viaversion.viaversion.api.type.types.version.VersionedTypes;
 import com.viaversion.viaversion.connection.ProtocolStorablesBase;
 import com.viaversion.viaversion.protocols.base.ClientboundLoginPackets;
+import com.viaversion.viaversion.protocols.base.ServerboundHandshakePackets;
 import com.viaversion.viaversion.protocols.v1_21_7to1_21_9.packet.ServerboundConfigurationPackets1_21_9;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundConfigurationPackets26_3;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
@@ -78,6 +79,7 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     private static final String MOD_LIST_CHANNEL = "mod_list";
     private static final int ENTITY_PATHS_DEBUG_SUBSCRIPTION = 5;
     private static final int POIS_DEBUG_SUBSCRIPTION = 8;
+    private static final int MAX_HOST_LENGTH = 255;
     private static final int TEST_INSTANCE_POI_TYPE = 19;
     private static final int LIGHTNING_ROD_POI_TYPE = 20;
     private static final String SKY_OCCLUDER_ATTRIBUTE = "minecraft:visual/has_sky_occluder";
@@ -124,6 +126,12 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
         // Transfers can carry properties now
         registerClientbound(ClientboundPackets26_3.TRANSFER, this::handleTransfer);
         registerClientbound(ClientboundConfigurationPackets26_3.TRANSFER, this::handleTransfer);
+
+        // The host can end with connection properties, which older servers would take as part of the host
+        registerServerbound(State.HANDSHAKE, ServerboundHandshakePackets.CLIENT_INTENTION, wrapper -> {
+            wrapper.passthrough(Types.VAR_INT); // Protocol version
+            wrapper.write(Types.STRING, stripHostProperties(wrapper.read(Types.STRING)));
+        });
 
         // The path debug info has the ticks until the entity is considered stuck
         registerClientbound(ClientboundPackets26_3.DEBUG_ENTITY_VALUE, wrapper -> {
@@ -192,6 +200,28 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
         wrapper.passthrough(Types.STRING); // Host
         wrapper.passthrough(Types.VAR_INT); // Port
         wrapper.write(Types.VAR_INT, 0); // Properties
+    }
+
+    /**
+     * Removes the properties a 26.4 client appends to the host after a '?', such as the address it was given before
+     * resolving it. What proxies and mod loaders add after a null character is kept.
+     *
+     * @param host host as sent by the client
+     * @return host as an older client would have sent it
+     */
+    public static String stripHostProperties(final String host) {
+        final int suffixStart = host.indexOf('\0');
+        final String actualHost = suffixStart == -1 ? host : host.substring(0, suffixStart);
+        final int queryStart = actualHost.indexOf('?');
+        if (queryStart == -1) {
+            return host;
+        }
+
+        if (suffixStart != -1) {
+            return actualHost.substring(0, queryStart) + host.substring(suffixStart);
+        }
+        // Older servers read at most this many characters
+        return actualHost.substring(0, Math.min(queryStart, MAX_HOST_LENGTH));
     }
 
     public static int mappedPoiType(final int id) {
