@@ -22,7 +22,9 @@ import com.viaversion.nbt.tag.ListTag;
 import com.viaversion.nbt.tag.StringTag;
 import com.viaversion.viaversion.api.Via;
 import com.viaversion.viaversion.api.minecraft.RegistryEntry;
+import com.viaversion.viaversion.api.data.FullMappings;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.BlockItemPacketRewriter26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.CommandRewriter26_4;
 import com.viaversion.viaversion.api.minecraft.BlockPosition;
 import com.viaversion.viaversion.api.minecraft.Holder;
 import com.viaversion.viaversion.api.minecraft.SoundEvent;
@@ -219,6 +221,51 @@ class Protocol26_4Test extends PlatformTestBase {
         protocol().getComponentRewriter().processTag(connection(), text);
         Assertions.assertEquals("minecraft:intentionally_empty", instrument.getCompoundTag("sound_event").getString("sound_id"));
         Assertions.assertEquals("horn", text.getString("text"));
+    }
+
+    @Test
+    void testContextKeySets() {
+        // As in the vanilla 26.4 command tree
+        Assertions.assertEquals(2, CommandRewriter26_4.contextKeySetId("loot_table", "loot", "players"));
+        Assertions.assertEquals(11, CommandRewriter26_4.contextKeySetId("loot_table", "fish", "players"));
+        Assertions.assertEquals(3, CommandRewriter26_4.contextKeySetId("loot_predicate", "predicate", "if"));
+        Assertions.assertEquals(4, CommandRewriter26_4.contextKeySetId("loot_modifier", "slots", "target"));
+        Assertions.assertEquals(5, CommandRewriter26_4.contextKeySetId("slot_source", "target", "block"));
+        Assertions.assertEquals(6, CommandRewriter26_4.contextKeySetId("context_float_provider", "float", "default"));
+        Assertions.assertEquals(7, CommandRewriter26_4.contextKeySetId("context_int_provider", "integer", "computePos"));
+        Assertions.assertEquals(8, CommandRewriter26_4.contextKeySetId("context_float_provider", "float", "computeTarget"));
+        Assertions.assertEquals(6, CommandRewriter26_4.contextKeySetId("context_int_provider", null, null));
+
+        // Root, literal "fish", loot table argument
+        final FullMappings argumentTypes = protocol().getMappingData().getArgumentTypeMappings();
+        final ByteBuf out = transform(connection(), Direction.CLIENTBOUND, ClientboundPackets26_3.COMMANDS, buf -> {
+            Types.VAR_INT.writePrimitive(buf, 3);
+            buf.writeByte(0);
+            Types.VAR_INT_ARRAY_PRIMITIVE.write(buf, new int[]{1});
+            buf.writeByte(1);
+            Types.VAR_INT_ARRAY_PRIMITIVE.write(buf, new int[]{2});
+            Types.STRING.write(buf, "fish");
+            buf.writeByte(2);
+            Types.VAR_INT_ARRAY_PRIMITIVE.write(buf, new int[0]);
+            Types.STRING.write(buf, "loot_table");
+            Types.VAR_INT.writePrimitive(buf, argumentTypes.id("loot_table"));
+            Types.VAR_INT.writePrimitive(buf, 0); // Root
+        });
+        Assertions.assertNotNull(out);
+        Assertions.assertEquals(ClientboundPackets26_4.COMMANDS.getId(), Types.VAR_INT.readPrimitive(out));
+        Assertions.assertEquals(3, Types.VAR_INT.readPrimitive(out));
+        out.readByte();
+        Types.VAR_INT_ARRAY_PRIMITIVE.read(out);
+        out.readByte();
+        Types.VAR_INT_ARRAY_PRIMITIVE.read(out);
+        Assertions.assertEquals("fish", Types.STRING.read(out));
+        out.readByte();
+        Types.VAR_INT_ARRAY_PRIMITIVE.read(out);
+        Assertions.assertEquals("loot_table", Types.STRING.read(out));
+        Assertions.assertEquals(argumentTypes.mappedId("loot_table"), Types.VAR_INT.readPrimitive(out));
+        Assertions.assertEquals(11, Types.VAR_INT.readPrimitive(out));
+        Assertions.assertEquals(0, Types.VAR_INT.readPrimitive(out));
+        Assertions.assertEquals(0, out.readableBytes());
     }
 
     private static Consumer<ByteBuf> useItem(final int hand) {
