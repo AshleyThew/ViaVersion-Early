@@ -25,6 +25,7 @@ import com.viaversion.viaversion.api.minecraft.data.StructuredDataKey;
 import com.viaversion.viaversion.api.minecraft.data.version.StructuredDataKeys26_3;
 import com.viaversion.viaversion.api.minecraft.entities.EntityTypes26_4;
 import com.viaversion.viaversion.api.minecraft.entitydata.types.EntityDataTypes26_3;
+import com.viaversion.viaversion.api.platform.providers.ViaProviders;
 import com.viaversion.viaversion.api.protocol.AbstractProtocol;
 import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
 import com.viaversion.viaversion.api.protocol.packet.State;
@@ -36,6 +37,7 @@ import com.viaversion.viaversion.api.type.types.version.Types26_1;
 import com.viaversion.viaversion.api.type.types.version.VersionedTypes;
 import com.viaversion.viaversion.connection.ProtocolStorablesBase;
 import com.viaversion.viaversion.protocols.base.ClientboundLoginPackets;
+import com.viaversion.viaversion.protocols.base.ServerboundLoginPackets;
 import com.viaversion.viaversion.protocols.v1_21_7to1_21_9.packet.ServerboundConfigurationPackets1_21_9;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundConfigurationPackets26_3;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
@@ -47,6 +49,7 @@ import com.viaversion.viaversion.protocols.v26_3to26_4.data.MappingData26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundConfigurationPackets26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPacket26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPackets26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.provider.LoginAuthenticationProvider;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.BlockItemPacketRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.BlockPacketRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.CommandRewriter26_4;
@@ -61,7 +64,6 @@ import com.viaversion.viaversion.rewriter.RecipeDisplayRewriter;
 import com.viaversion.viaversion.rewriter.RegistryDataRewriter;
 import com.viaversion.viaversion.rewriter.TagRewriter;
 import com.viaversion.viaversion.rewriter.text.NBTComponentRewriter;
-import com.viaversion.viaversion.util.ComponentUtil;
 import com.viaversion.viaversion.util.Key;
 import java.util.Map;
 
@@ -72,7 +74,8 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     public static final MappingData26_4 MAPPINGS = new MappingData26_4();
     // The login packets that are new or replaced another one in 26.4
     private static final int LOGIN_KEY_ID = 1;
-    private static final int LOGIN_APPLY_OPTIONS_ID = 6;
+    static final int LOGIN_APPLY_OPTIONS_ID = 6;
+    private static final int LOGIN_OPTIONS_APPLIED_ID = 5;
     private static final byte COMPRESSION_OPTION = 0x02;
     private static final String MOD_LIST_CHANNEL = "mod_list";
     private static final int ENTITY_PATHS_DEBUG_SUBSCRIPTION = 5;
@@ -138,6 +141,10 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     private void registerLoginPackets() {
         // The connection options are applied with their own packets now, either this or the finishing one
         registerClientbound(State.LOGIN, ClientboundLoginPackets.LOGIN_FINISHED, wrapper -> {
+            if (OnlineModeLogin.rejectClientbound(wrapper)) {
+                return;
+            }
+
             wrapper.passthrough(Types.UUID); // UUID
             wrapper.passthrough(Types.STRING); // Name
             wrapper.passthrough(Types.PROFILE_PROPERTY_ARRAY);
@@ -147,6 +154,10 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
 
         // Older servers compress everything after this packet, clients only store the threshold until told to apply it
         registerClientbound(State.LOGIN, ClientboundLoginPackets.LOGIN_COMPRESSION, wrapper -> {
+            if (OnlineModeLogin.rejectClientbound(wrapper)) {
+                return;
+            }
+
             final int threshold = wrapper.passthrough(Types.VAR_INT);
             if (threshold < 0) {
                 return;
@@ -163,14 +174,17 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
             applyOptions.send(Protocol26_3To26_4.class);
         });
 
-        // The key exchange was replaced and cannot be translated without also taking over the authentication
-        registerClientbound(State.LOGIN, ClientboundLoginPackets.HELLO.getId(), ClientboundLoginPackets.LOGIN_DISCONNECT.getId(), wrapper -> {
-            wrapper.clearPacket();
-            wrapper.write(Types.COMPONENT, ComponentUtil.plainToJson(
-                "This server requires encryption, which ViaVersion cannot translate for 26.4+ clients on older servers. "
-                    + "Join through a proxy that supports your version or use the server's own version."
-            ));
-        });
+        // The key exchange was replaced, so ViaVersion runs the new one with the client and answers the server's itself
+        registerClientbound(State.LOGIN, ClientboundLoginPackets.HELLO.getId(), LOGIN_KEY_ID, OnlineModeLogin::handleServerHello);
+        registerServerbound(State.LOGIN, ServerboundLoginPackets.HELLO.getId(), ServerboundLoginPackets.HELLO.getId(), OnlineModeLogin::handleClientHello);
+        registerServerbound(State.LOGIN, LOGIN_KEY_ID, LOGIN_KEY_ID, OnlineModeLogin::handleClientKey);
+        registerServerbound(State.LOGIN, LOGIN_OPTIONS_APPLIED_ID, LOGIN_OPTIONS_APPLIED_ID, OnlineModeLogin::handleOptionsApplied);
+        for (final ServerboundLoginPackets packet : new ServerboundLoginPackets[]{ServerboundLoginPackets.CUSTOM_QUERY_ANSWER, ServerboundLoginPackets.LOGIN_ACKNOWLEDGED, ServerboundLoginPackets.COOKIE_RESPONSE}) {
+            registerServerbound(State.LOGIN, packet.getId(), packet.getId(), OnlineModeLogin::checkServerbound);
+        }
+        for (final ClientboundLoginPackets packet : new ClientboundLoginPackets[]{ClientboundLoginPackets.CUSTOM_QUERY, ClientboundLoginPackets.COOKIE_REQUEST}) {
+            registerClientbound(State.LOGIN, packet.getId(), packet.getId(), OnlineModeLogin::rejectClientbound);
+        }
     }
 
     private void handleTransfer(final PacketWrapper wrapper) {
@@ -229,6 +243,11 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
         }
 
         super.onMappingDataLoaded();
+    }
+
+    @Override
+    public void register(final ViaProviders providers) {
+        providers.register(LoginAuthenticationProvider.class, new LoginAuthenticationProvider());
     }
 
     @Override
