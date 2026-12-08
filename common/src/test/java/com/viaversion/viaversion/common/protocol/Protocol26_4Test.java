@@ -19,6 +19,8 @@ package com.viaversion.viaversion.common.protocol;
 
 import com.viaversion.viaversion.api.Via;
 import com.viaversion.viaversion.api.minecraft.BlockPosition;
+import com.viaversion.viaversion.api.minecraft.Holder;
+import com.viaversion.viaversion.api.minecraft.SoundEvent;
 import com.viaversion.viaversion.api.protocol.packet.Direction;
 import com.viaversion.viaversion.api.protocol.packet.PacketType;
 import com.viaversion.viaversion.api.protocol.packet.State;
@@ -32,6 +34,7 @@ import com.viaversion.viaversion.protocol.packet.PacketWrapperImpl;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPackets26_4;
+import com.viaversion.viaversion.util.Key;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelInboundHandlerAdapter;
@@ -72,6 +75,38 @@ class Protocol26_4Test extends PlatformTestBase {
         out.readInt();
         Types.BLOCK_POSITION1_14.read(out);
         Assertions.assertEquals(blockState, out.readInt());
+    }
+
+    @Test
+    void testRemovedLevelEventsBecomeSounds() {
+        assertLevelEventSound(1002, 0, "block.dispenser.launch", 4, 1F, 1.2F, 1.2F);
+        assertLevelEventSound(1004, 0, "entity.firework_rocket.shoot", 6, 1F, 1.2F, 1.2F);
+        assertLevelEventSound(1009, 1, "entity.generic.extinguish_fire", 4, 0.7F, 1.2F, 2F);
+        assertLevelEventSound(1051, 0, "entity.wind_charge.throw", 4, 0.5F, 0.4F / 1.2F, 0.4F / 0.8F);
+
+        // Still a level event
+        final ByteBuf out = transform(connection(), Direction.CLIENTBOUND, ClientboundPackets26_3.LEVEL_EVENT, levelEvent(1009, 0));
+        Assertions.assertNotNull(out);
+        Assertions.assertEquals(ClientboundPackets26_4.LEVEL_EVENT.getId(), Types.VAR_INT.readPrimitive(out));
+        Assertions.assertEquals(1009, out.readInt());
+    }
+
+    private static void assertLevelEventSound(final int event, final int data, final String sound, final int source, final float volume, final float minPitch, final float maxPitch) {
+        final ByteBuf out = transform(connection(), Direction.CLIENTBOUND, ClientboundPackets26_3.LEVEL_EVENT, levelEvent(event, data));
+        Assertions.assertNotNull(out);
+        Assertions.assertEquals(ClientboundPackets26_4.SOUND.getId(), Types.VAR_INT.readPrimitive(out), "packet of level event " + event);
+        final Holder<SoundEvent> holder = Types.SOUND_EVENT.read(out);
+        Assertions.assertTrue(holder.hasId());
+        Assertions.assertEquals(sound, Key.stripMinecraftNamespace(protocol().getMappingData().getFullSoundMappings().mappedIdentifier(holder.id())));
+        Assertions.assertEquals(source, Types.VAR_INT.readPrimitive(out));
+        Assertions.assertEquals(POSITION.x() * 8 + 4, out.readInt());
+        Assertions.assertEquals(POSITION.y() * 8 + 4, out.readInt());
+        Assertions.assertEquals(POSITION.z() * 8 + 4, out.readInt());
+        Assertions.assertEquals(volume, out.readFloat());
+        final float pitch = out.readFloat();
+        Assertions.assertTrue(pitch >= minPitch && pitch <= maxPitch, "pitch " + pitch);
+        out.readLong(); // Seed
+        Assertions.assertEquals(0, out.readableBytes());
     }
 
     private static int changedBlockState() {
