@@ -594,4 +594,11 @@ public interface ViaVersionConfig extends Config {
      * @return true if enabled
      */
     boolean sendServerDetails();
+
+    /**
+     * Allows 26.4+ clients to join older online-mode Spigot/Paper servers without a proxy by letting ViaVersion perform the 26.4 login key exchange and translate the server's session check.
+     *
+     * @return true if enabled
+     */
+    boolean translateOnlineModeLogin();
 }
