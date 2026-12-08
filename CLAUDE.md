@@ -7,7 +7,7 @@ When asked to "update to the latest snapshot" (or similar), run the whole proces
 ## Ground rules
 
 - **Standalone project.** Do not touch, deploy to, or propose changes for any real server as part of this process. Testing happens on a throwaway local server only. Deploying anywhere is a separate request.
-- **Never publish.** No Hangar, Modrinth, Spigot or public release. The repo stays private and marked as unofficial.
+- **Never publish publicly.** No Hangar, Modrinth or Spigot. Releases go only on this private repo's GitHub Releases page. The repo stays private and marked as unofficial.
 - **Keep GPL-3.0 intact.** Keep every licence header, and give new files the same header as their neighbours.
 - **Keep the diff against upstream small.** Only add what the new Minecraft version needs. Do not refactor or "improve" upstream code.
 - **Audit before adopting.** Any commit taken from a third-party fork must be read first (see "Borrowing someone else's work").
@@ -117,8 +117,13 @@ Also say what the tour does not cover: inventory clicks, menus, movement, combat
 ### 7. Ship
 
 - Commit, push `main`, and confirm the `Build` workflow run is green and uploaded the `Artifacts` artifact. Start it with `gh workflow run Build --ref main` if a push did not trigger it.
+- Create a GitHub release once the tour has passed and the build is green:
+  - Use the jar from that green run (`gh run download <run-id> -n Artifacts`), not a local build, so the release is exactly what CI built.
+  - Tag `mc<target build>`, for example `mc26.4-rc-2` or `mc26.4`; add `-2`, `-3` for a rebuild of the same target. Pass the full commit hash as `--target`.
+  - Title is the Minecraft build's name. Mark it `--prerelease` unless the target is a full Minecraft release.
+  - Notes: the unofficial-fork warning, which client builds it accepts, known limitations, what was tested and not tested, and the upstream commit it is based on.
 - Stop the test server and close the test client.
-- Report: the target build and protocol numbers, whether upstream was rebased in, what changed, the tour results, what was not tested, and the link to the build.
+- Report: the target build and protocol numbers, whether upstream was rebased in, what changed, the tour results, what was not tested, and the links to the build and the release.
 
 ## Known limitations of the current code
 
