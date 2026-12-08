@@ -319,6 +319,43 @@ class Protocol26_4Test extends PlatformTestBase {
         Assertions.assertEquals(0.6F, particle.getFloat("radius"));
     }
 
+    @Test
+    void testPoiTypes() {
+        // test_instance and lightning_rod swapped ids, the rest stays
+        for (final int[] poiType : new int[][]{{19, 20}, {20, 19}, {18, 18}}) {
+            final ByteBuf out = transform(connection(), Direction.CLIENTBOUND, ClientboundPackets26_3.DEBUG_BLOCK_VALUE, buf -> {
+                Types.BLOCK_POSITION1_14.write(buf, POSITION);
+                Types.VAR_INT.writePrimitive(buf, 8); // pois
+                buf.writeBoolean(true);
+                Types.BLOCK_POSITION1_14.write(buf, POSITION);
+                Types.VAR_INT.writePrimitive(buf, poiType[0]);
+                Types.VAR_INT.writePrimitive(buf, 1); // Free tickets
+            });
+            Assertions.assertNotNull(out);
+            Assertions.assertEquals(ClientboundPackets26_4.DEBUG_BLOCK_VALUE.getId(), Types.VAR_INT.readPrimitive(out));
+            Assertions.assertEquals(POSITION, Types.BLOCK_POSITION1_14.read(out));
+            Assertions.assertEquals(8, Types.VAR_INT.readPrimitive(out));
+            Assertions.assertTrue(out.readBoolean());
+            Assertions.assertEquals(POSITION, Types.BLOCK_POSITION1_14.read(out));
+            Assertions.assertEquals(poiType[1], Types.VAR_INT.readPrimitive(out));
+            Assertions.assertEquals(1, Types.VAR_INT.readPrimitive(out));
+            Assertions.assertEquals(0, out.readableBytes());
+        }
+
+        // Removals have no value
+        final ByteBuf out = transform(connection(), Direction.CLIENTBOUND, ClientboundPackets26_3.DEBUG_BLOCK_VALUE, buf -> {
+            Types.BLOCK_POSITION1_14.write(buf, POSITION);
+            Types.VAR_INT.writePrimitive(buf, 8);
+            buf.writeBoolean(false);
+        });
+        Assertions.assertNotNull(out);
+        Types.VAR_INT.readPrimitive(out);
+        Types.BLOCK_POSITION1_14.read(out);
+        Assertions.assertEquals(8, Types.VAR_INT.readPrimitive(out));
+        Assertions.assertFalse(out.readBoolean());
+        Assertions.assertEquals(0, out.readableBytes());
+    }
+
     private static Consumer<ByteBuf> useItem(final int hand) {
         return buf -> {
             Types.VAR_INT.writePrimitive(buf, hand);

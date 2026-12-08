@@ -77,6 +77,9 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     private static final byte COMPRESSION_OPTION = 0x02;
     private static final String MOD_LIST_CHANNEL = "mod_list";
     private static final int ENTITY_PATHS_DEBUG_SUBSCRIPTION = 5;
+    private static final int POIS_DEBUG_SUBSCRIPTION = 8;
+    private static final int TEST_INSTANCE_POI_TYPE = 19;
+    private static final int LIGHTNING_ROD_POI_TYPE = 20;
     private static final String SKY_OCCLUDER_ATTRIBUTE = "minecraft:visual/has_sky_occluder";
     private final EntityPacketRewriter26_4 entityRewriter = new EntityPacketRewriter26_4(this);
     private final BlockItemPacketRewriter26_4 itemRewriter = new BlockItemPacketRewriter26_4(this);
@@ -132,6 +135,16 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
             }
         });
 
+        // Two point of interest types swapped places
+        registerClientbound(ClientboundPackets26_3.DEBUG_BLOCK_VALUE, wrapper -> {
+            wrapper.passthrough(Types.BLOCK_POSITION1_14);
+            final int subscription = wrapper.passthrough(Types.VAR_INT);
+            if (subscription == POIS_DEBUG_SUBSCRIPTION && wrapper.passthrough(Types.BOOLEAN)) {
+                wrapper.passthrough(Types.BLOCK_POSITION1_14);
+                wrapper.write(Types.VAR_INT, mappedPoiType(wrapper.read(Types.VAR_INT)));
+            }
+        });
+
         // New payload older servers have no use for
         registerServerbound(ServerboundPackets26_3.CUSTOM_PAYLOAD, this::handleCustomPayload);
         registerServerbound(ServerboundConfigurationPackets1_21_9.CUSTOM_PAYLOAD, this::handleCustomPayload);
@@ -179,6 +192,15 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
         wrapper.passthrough(Types.STRING); // Host
         wrapper.passthrough(Types.VAR_INT); // Port
         wrapper.write(Types.VAR_INT, 0); // Properties
+    }
+
+    public static int mappedPoiType(final int id) {
+        if (id == TEST_INSTANCE_POI_TYPE) {
+            return LIGHTNING_ROD_POI_TYPE;
+        } else if (id == LIGHTNING_ROD_POI_TYPE) {
+            return TEST_INSTANCE_POI_TYPE;
+        }
+        return id;
     }
 
     private void handleCustomPayload(final PacketWrapper wrapper) {
