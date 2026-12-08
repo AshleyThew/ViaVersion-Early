@@ -198,7 +198,68 @@ public class OnlineModeLoginTest extends PlatformTestBase {
         Assertions.assertArrayEquals(new byte[]{3, (byte) 0x80, 0x02}, readOutbound(false));
         Assertions.assertArrayEquals(new byte[]{6, 2}, readOutbound(false));
         Assertions.assertNull(channel.pipeline().get(LoginCiphers.DECODER_NAME));
+
+        // The client's answer to applying compression never reaches the server, what follows does
+        Assertions.assertNotNull(channel.pipeline().get("via-options-applied"));
+        serverSecret = new byte[0]; // Has the fake server record everything reaching it
+        channel.writeInbound(Unpooled.wrappedBuffer(new byte[]{1, 5, 2, 3, 0}));
+        Assertions.assertEquals(1, serverReceived.size());
+        Assertions.assertArrayEquals(new byte[]{2, 3, 0}, serverReceived.remove(0));
         Assertions.assertTrue(channel.isOpen());
+    }
+
+    @Test
+    void testUnsolicitedOptionsApplied() {
+        // Without encryption or compression being applied, like a 26.4 server would, end the login with a protocol error
+        Assertions.assertFalse(serverbound(packet(0, this::writeHello)));
+        Assertions.assertTrue(serverbound(new byte[]{5}), "Not forwarded to a server that does not know it");
+        assertProtocolError();
+    }
+
+    @Test
+    void testUnsolicitedOptionsAppliedBeforeHello() {
+        Assertions.assertTrue(serverbound(new byte[]{5}));
+        assertProtocolError();
+    }
+
+    @Test
+    void testSecondOptionsApplied() throws GeneralSecurityException {
+        final SessionKeys26_4 keys = exchangeKeys(LoginTestKeys.client(), NAME, null);
+        Assertions.assertArrayEquals(new byte[]{6, 1}, readOutbound(false));
+        clientDecrypt = cipher(Cipher.DECRYPT_MODE, keys.serverToClientKey(), keys.serverToClientIv());
+        Assertions.assertTrue(serverbound(new byte[]{5}));
+        Assertions.assertEquals(1, provider.registrations.size());
+
+        // Encryption is applied already
+        Assertions.assertTrue(serverbound(new byte[]{5}));
+        channel.runPendingTasks();
+        Assertions.assertFalse(channel.isOpen());
+        final JsonElement message = lastDisconnect(true);
+        Assertions.assertTrue(message.toString().contains("Unexpected acknowledgement packet"), message.toString());
+    }
+
+    private void assertProtocolError() {
+        channel.runPendingTasks();
+        Assertions.assertFalse(channel.isOpen(), "Connection is closed");
+        Assertions.assertTrue(serverReceived.isEmpty(), "Nothing reached the server");
+        final JsonElement message = lastDisconnect(false);
+        Assertions.assertEquals("disconnect.genericReason", message.getAsJsonObject().get("translate").getAsString());
+        Assertions.assertEquals("Internal Exception: java.lang.IllegalStateException: Unexpected acknowledgement packet",
+            message.getAsJsonObject().getAsJsonArray("with").get(0).getAsString());
+    }
+
+    private JsonElement lastDisconnect(final boolean encrypted) {
+        byte[] last = null;
+        Object message;
+        while ((message = channel.readOutbound()) != null) {
+            final ByteBuf buf = (ByteBuf) message;
+            last = encrypted ? clientDecrypt.update(bytes(buf)) : bytes(buf);
+            buf.release();
+        }
+        Assertions.assertNotNull(last);
+        final ByteBuf buf = Unpooled.wrappedBuffer(last);
+        Assertions.assertEquals(0, Types.VAR_INT.readPrimitive(buf), "Login disconnect");
+        return Types.COMPONENT.read(buf);
     }
 
     @Test

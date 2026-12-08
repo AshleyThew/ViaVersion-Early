@@ -17,6 +17,9 @@
  */
 package com.viaversion.viaversion.protocols.v26_3to26_4;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.viaversion.viaversion.api.Via;
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
@@ -55,6 +58,7 @@ final class OnlineModeLogin {
     static final String UNSUPPORTED_MESSAGE = "This server requires encryption, which ViaVersion cannot translate for 26.4+ clients on older servers. "
         + "Join through a proxy that supports your version or use the server's own version.";
     private static final String FAILED_MESSAGE = "Failed to set up encryption";
+    private static final String UNEXPECTED_OPTIONS_APPLIED = "Internal Exception: java.lang.IllegalStateException: Unexpected acknowledgement packet";
     private static final Type<byte[]> CLIENT_KEY_TYPE = ByteArrayType.withMaxLength(SessionKeys26_4.MAX_PUBLIC_KEY_LENGTH);
     private static final byte ENCRYPTION_OPTION = 0x01;
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -169,11 +173,13 @@ final class OnlineModeLogin {
     static void handleOptionsApplied(final PacketWrapper wrapper) {
         final UserConnection user = wrapper.user();
         final LoginKeyExchange exchange = user.get(LoginKeyExchange.class);
+        wrapper.cancel();
         if (exchange == null || !exchange.blocksLogin()) {
+            // Not asked for, older servers do not even know the packet. A 26.4 server fails the login with a protocol error
+            disconnect(user, unexpectedOptionsAppliedMessage());
             return;
         }
 
-        wrapper.cancel();
         if (exchange.phase() != LoginKeyExchange.Phase.AWAITING_OPTIONS_APPLIED) {
             fail(user, exchange);
             return;
@@ -248,14 +254,33 @@ final class OnlineModeLogin {
             return;
         }
 
+        disconnect(user, ComponentUtil.plainToJson(FAILED_MESSAGE));
+    }
+
+    private static void disconnect(final UserConnection user, final JsonElement message) {
+        final Channel channel = user.getChannel();
+        if (channel == null || !channel.isOpen()) {
+            return;
+        }
+
         try {
             final PacketWrapper disconnect = PacketWrapper.create(ClientboundLoginPackets.LOGIN_DISCONNECT, user);
-            disconnect.write(Types.COMPONENT, ComponentUtil.plainToJson(FAILED_MESSAGE));
+            disconnect.write(Types.COMPONENT, message);
             final ChannelFuture future = disconnect.sendFuture(Protocol26_3To26_4.class);
             future.addListener(ChannelFutureListener.CLOSE);
         } catch (final Exception e) {
             channel.close();
         }
+    }
+
+    private static JsonElement unexpectedOptionsAppliedMessage() {
+        // What a 26.4 server sends for the exception its login listener throws
+        final JsonObject message = new JsonObject();
+        message.addProperty("translate", "disconnect.genericReason");
+        final JsonArray with = new JsonArray();
+        with.add(UNEXPECTED_OPTIONS_APPLIED);
+        message.add("with", with);
+        return message;
     }
 
     private static @Nullable LoginAuthenticationProvider provider() {
