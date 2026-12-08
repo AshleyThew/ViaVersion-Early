@@ -26,6 +26,14 @@ import com.viaversion.viaversion.api.data.FullMappings;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.BlockItemPacketRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.CommandRewriter26_4;
 import com.viaversion.viaversion.api.minecraft.BlockPosition;
+import com.viaversion.viaversion.api.data.entity.EntityTracker;
+import com.viaversion.viaversion.api.minecraft.ChunkPosition;
+import com.viaversion.viaversion.api.minecraft.chunks.ChunkSection;
+import com.viaversion.viaversion.api.minecraft.chunks.DataPalette;
+import com.viaversion.viaversion.api.minecraft.chunks.DataPaletteImpl;
+import com.viaversion.viaversion.api.type.types.chunk.ChunkBiomesType1_21_5;
+import com.viaversion.viaversion.api.type.types.chunk.ChunkBiomesType26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.storage.ProtocolStorables26_4;
 import com.viaversion.viaversion.api.data.ParticleMappings;
 import com.viaversion.viaversion.api.minecraft.Holder;
 import com.viaversion.viaversion.api.minecraft.Particle;
@@ -118,6 +126,66 @@ class Protocol26_4Test extends PlatformTestBase {
         Assertions.assertTrue(pitch >= minPitch && pitch <= maxPitch, "pitch " + pitch);
         out.readLong(); // Seed
         Assertions.assertEquals(0, out.readableBytes());
+    }
+
+    @Test
+    void testBiomeUpdatesResendChangedNeighboursOnce() {
+        final TestConnection connection = connection();
+        final EntityTracker tracker = protocol().getEntityRewriter().tracker(connection);
+        tracker.setCurrentWorldSectionHeight(2);
+        tracker.setCurrentMinY(0);
+        tracker.setBiomesSent(8);
+        final ProtocolStorables26_4 storables = connection.storables(protocol());
+        for (int chunkZ = -1; chunkZ <= 1; chunkZ++) {
+            for (int chunkX = -1; chunkX <= 1; chunkX++) {
+                storables.setBiomeCells(chunkX, chunkZ, new DataPalette[]{biomeCells(-1, 0), biomeCells(-1, 0)});
+            }
+        }
+        final EmbeddedChannel channel = (EmbeddedChannel) connection.getChannel();
+
+        // A cell no neighbour reads only changes the chunk itself
+        Assertions.assertEquals(List.of(new ChunkPosition(0, 0)), biomeChunks(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.CHUNKS_BIOMES, chunksBiomes(1 << 4 | 1 << 2 | 1, 2))));
+        channel.runPendingTasks();
+        Assertions.assertTrue(connection.sentToClient.isEmpty());
+
+        // Cells along the border change the neighbours reading them, sent once after the packets queued so far
+        Assertions.assertEquals(List.of(new ChunkPosition(0, 0)), biomeChunks(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.CHUNKS_BIOMES, chunksBiomes(3 << 2 | 3, 2))));
+        Assertions.assertEquals(List.of(new ChunkPosition(0, 0)), biomeChunks(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.CHUNKS_BIOMES, chunksBiomes(3, 3))));
+        Assertions.assertTrue(connection.sentToClient.isEmpty());
+        Assertions.assertNotNull(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.FORGET_LEVEL_CHUNK, buf -> Types.CHUNK_POSITION.write(buf, new ChunkPosition(1, 1))));
+        channel.runPendingTasks();
+        Assertions.assertEquals(1, connection.sentToClient.size());
+        Assertions.assertEquals(List.of(new ChunkPosition(1, 0), new ChunkPosition(0, 1), new ChunkPosition(0, -1), new ChunkPosition(1, -1)),
+            biomeChunks(connection.sentToClient.get(0)));
+    }
+
+    private static Consumer<ByteBuf> chunksBiomes(final int cell, final int biome) {
+        return buf -> {
+            Types.VAR_INT.writePrimitive(buf, 1);
+            Types.CHUNK_POSITION.write(buf, new ChunkPosition(0, 0));
+            new ChunkBiomesType1_21_5(2, 3).write(buf, new DataPalette[]{biomeCells(cell, biome), biomeCells(-1, 0)});
+        };
+    }
+
+    private static DataPalette biomeCells(final int cell, final int biome) {
+        final DataPaletteImpl cells = new DataPaletteImpl(ChunkSection.BIOME_SIZE);
+        for (int i = 0; i < ChunkSection.BIOME_SIZE; i++) {
+            cells.setIdAt(i, i == cell ? biome : 1);
+        }
+        return cells;
+    }
+
+    private static List<ChunkPosition> biomeChunks(final ByteBuf packet) {
+        Assertions.assertNotNull(packet);
+        Assertions.assertEquals(ClientboundPackets26_4.CHUNKS_BIOMES.getId(), Types.VAR_INT.readPrimitive(packet));
+        final List<ChunkPosition> chunks = new ArrayList<>();
+        final int size = Types.VAR_INT.readPrimitive(packet);
+        for (int i = 0; i < size; i++) {
+            chunks.add(Types.CHUNK_POSITION.read(packet));
+            new ChunkBiomesType26_4(2, 3).read(packet);
+        }
+        Assertions.assertEquals(0, packet.readableBytes());
+        return chunks;
     }
 
     @Test
