@@ -26,7 +26,10 @@ import com.viaversion.viaversion.api.data.FullMappings;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.BlockItemPacketRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.CommandRewriter26_4;
 import com.viaversion.viaversion.api.minecraft.BlockPosition;
+import com.viaversion.viaversion.api.data.ParticleMappings;
 import com.viaversion.viaversion.api.minecraft.Holder;
+import com.viaversion.viaversion.api.minecraft.Particle;
+import com.viaversion.viaversion.api.minecraft.item.Item;
 import com.viaversion.viaversion.api.minecraft.SoundEvent;
 import com.viaversion.viaversion.api.protocol.packet.Direction;
 import com.viaversion.viaversion.api.protocol.packet.PacketType;
@@ -266,6 +269,40 @@ class Protocol26_4Test extends PlatformTestBase {
         Assertions.assertEquals(11, Types.VAR_INT.readPrimitive(out));
         Assertions.assertEquals(0, Types.VAR_INT.readPrimitive(out));
         Assertions.assertEquals(0, out.readableBytes());
+    }
+
+    @Test
+    void testSnowballParticle() {
+        final Protocol26_3To26_4 protocol = protocol();
+        final ParticleMappings mappings = protocol.getMappingData().getParticleMappings();
+        final Particle particle = new Particle(mappings.id("item_snowball"));
+        protocol.getParticleRewriter().rewriteParticle(connection(), particle);
+        Assertions.assertEquals(mappings.mappedId("item"), particle.id());
+        Assertions.assertEquals(1, particle.getArguments().size());
+        final Item item = particle.<Item>getArgument(0).getValue();
+        Assertions.assertEquals(protocol.getMappingData().getFullItemMappings().mappedId("snowball"), item.identifier());
+        Assertions.assertEquals(1, item.amount());
+
+        // Written the way 26.4 reads item particles
+        final ByteBuf buf = Unpooled.buffer();
+        protocol.getParticleRewriter().mappedParticleType().write(buf, particle);
+        Assertions.assertEquals(mappings.mappedId("item"), Types.VAR_INT.readPrimitive(buf));
+        final Item read = protocol.getItemRewriter().mappedItemTemplateType().read(buf);
+        Assertions.assertEquals(item.identifier(), read.identifier());
+        Assertions.assertEquals(0, buf.readableBytes());
+
+        // And in registry data
+        final CompoundTag dimensionType = new CompoundTag();
+        final CompoundTag attributes = new CompoundTag();
+        final CompoundTag dripstone = new CompoundTag();
+        dripstone.putString("type", "minecraft:item_snowball");
+        attributes.put("minecraft:visual/default_dripstone_particle", dripstone);
+        dimensionType.put("attributes", attributes);
+        dimensionType.putInt("height", 384);
+        dimensionType.putInt("min_y", -64);
+        protocol.getRegistryDataRewriter().handle(connection(), "dimension_type", new RegistryEntry[]{new RegistryEntry("minecraft:test", dimensionType)});
+        Assertions.assertEquals("minecraft:item", dripstone.getString("type"));
+        Assertions.assertEquals("minecraft:snowball", dripstone.getString("item"));
     }
 
     private static Consumer<ByteBuf> useItem(final int hand) {

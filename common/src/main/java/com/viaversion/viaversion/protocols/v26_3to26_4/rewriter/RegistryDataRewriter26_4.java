@@ -17,6 +17,7 @@
  */
 package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
 
+import com.viaversion.nbt.tag.CompoundTag;
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.minecraft.RegistryEntry;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
@@ -46,5 +47,16 @@ public final class RegistryDataRewriter26_4 extends RegistryDataRewriter {
             }
         }
         return super.handle(connection, key, entries);
+    }
+
+    @Override
+    protected void handleParticleData(final CompoundTag particleData) {
+        final String type = particleData != null ? particleData.getString("type") : null;
+        if (type != null && Key.equals(type, "item_snowball")) {
+            // Snowballs use the item particle of their item now
+            particleData.putString("type", "minecraft:item");
+            particleData.putString("item", "minecraft:snowball");
+        }
+        super.handleParticleData(particleData);
     }
 }
