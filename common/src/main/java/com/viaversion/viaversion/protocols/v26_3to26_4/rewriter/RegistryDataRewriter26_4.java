@@ -33,6 +33,8 @@ public final class RegistryDataRewriter26_4 extends RegistryDataRewriter {
         "sulfur_cube_archetype", "block_transformer"
     );
 
+    private static final float CURRENT_DOWN_RADIUS = 0.6F;
+
     public RegistryDataRewriter26_4(final Protocol26_3To26_4 protocol) {
         super(protocol);
     }
@@ -56,6 +58,9 @@ public final class RegistryDataRewriter26_4 extends RegistryDataRewriter {
             // Snowballs use the item particle of their item now
             particleData.putString("type", "minecraft:item");
             particleData.putString("item", "minecraft:snowball");
+        } else if (type != null && Key.equals(type, "current_down") && !particleData.contains("radius")) {
+            // Required now, older clients had it hardcoded
+            particleData.putFloat("radius", CURRENT_DOWN_RADIUS);
         }
         super.handleParticleData(particleData);
     }

@@ -305,6 +305,20 @@ class Protocol26_4Test extends PlatformTestBase {
         Assertions.assertEquals("minecraft:snowball", dripstone.getString("item"));
     }
 
+    @Test
+    void testCurrentDownParticleInRegistries() {
+        final CompoundTag particle = new CompoundTag();
+        particle.putString("type", "minecraft:current_down");
+        final CompoundTag attributes = new CompoundTag();
+        attributes.put("minecraft:visual/default_dripstone_particle", particle);
+        final CompoundTag dimensionType = new CompoundTag();
+        dimensionType.put("attributes", attributes);
+        dimensionType.putInt("height", 384);
+        dimensionType.putInt("min_y", -64);
+        protocol().getRegistryDataRewriter().handle(connection(), "dimension_type", new RegistryEntry[]{new RegistryEntry("minecraft:test", dimensionType)});
+        Assertions.assertEquals(0.6F, particle.getFloat("radius"));
+    }
+
     private static Consumer<ByteBuf> useItem(final int hand) {
         return buf -> {
             Types.VAR_INT.writePrimitive(buf, hand);
