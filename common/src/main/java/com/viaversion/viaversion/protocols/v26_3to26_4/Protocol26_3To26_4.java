@@ -53,6 +53,7 @@ import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.CommandRewriter2
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.ComponentRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.EntityPacketRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.ParticleRewriter26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.RegistryDataRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.TagRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.storage.ProtocolStorables26_4;
 import com.viaversion.viaversion.rewriter.BlockRewriter;
@@ -84,7 +85,7 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     private final TagRewriter<ClientboundPacket26_3> tagRewriter = new TagRewriter26_4(this);
     private final NBTComponentRewriter<ClientboundPacket26_3> componentRewriter = new ComponentRewriter26_4(this);
     private final RecipeDisplayRewriter<ClientboundPacket26_3> recipeRewriter = new RecipeDisplayRewriter26_3<>(this);
-    private final RegistryDataRewriter registryDataRewriter = new RegistryDataRewriter(this);
+    private final RegistryDataRewriter registryDataRewriter = new RegistryDataRewriter26_4(this);
 
     public Protocol26_3To26_4() {
         super(ClientboundPacket26_3.class, ClientboundPacket26_4.class, ServerboundPacket26_3.class, ServerboundPacket26_3.class);

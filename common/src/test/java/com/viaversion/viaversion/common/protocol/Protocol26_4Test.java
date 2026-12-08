@@ -17,7 +17,12 @@
  */
 package com.viaversion.viaversion.common.protocol;
 
+import com.viaversion.nbt.tag.CompoundTag;
+import com.viaversion.nbt.tag.ListTag;
+import com.viaversion.nbt.tag.StringTag;
 import com.viaversion.viaversion.api.Via;
+import com.viaversion.viaversion.api.minecraft.RegistryEntry;
+import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.BlockItemPacketRewriter26_4;
 import com.viaversion.viaversion.api.minecraft.BlockPosition;
 import com.viaversion.viaversion.api.minecraft.Holder;
 import com.viaversion.viaversion.api.minecraft.SoundEvent;
@@ -159,6 +164,61 @@ class Protocol26_4Test extends PlatformTestBase {
             Assertions.assertEquals(0, out.readByte());
             Assertions.assertEquals(5, Types.VAR_INT.readPrimitive(out));
         }
+    }
+
+    @Test
+    void testEmptySoundInRegistries() {
+        final TestConnection connection = connection();
+        final CompoundTag cowSounds = new CompoundTag();
+        cowSounds.putString("ambient_sound", "minecraft:intentionally_empty");
+        cowSounds.putString("hurt_sound", "minecraft:entity.cow.hurt");
+        final CompoundTag inlineSound = new CompoundTag();
+        inlineSound.putString("sound_id", "minecraft:intentionally_empty");
+        cowSounds.put("death_sound", inlineSound);
+        protocol().getRegistryDataRewriter().handle(connection, "minecraft:cow_sound_variant", new RegistryEntry[]{new RegistryEntry("minecraft:test", cowSounds)});
+        Assertions.assertFalse(cowSounds.contains("ambient_sound"), "optional sound is left out");
+        Assertions.assertFalse(cowSounds.contains("death_sound"), "optional inline sound is left out");
+        Assertions.assertEquals("minecraft:entity.cow.hurt", cowSounds.getString("hurt_sound"));
+
+        // Required sounds become inline sound events
+        final CompoundTag song = new CompoundTag();
+        song.putString("sound_event", "minecraft:intentionally_empty");
+        song.putFloat("length_in_seconds", 10F);
+        protocol().getRegistryDataRewriter().handle(connection, "jukebox_song", new RegistryEntry[]{new RegistryEntry("minecraft:test", song)});
+        Assertions.assertEquals("minecraft:intentionally_empty", song.getCompoundTag("sound_event").getString("sound_id"));
+
+        // Lists of references, such as of enchantment sound effects
+        final CompoundTag effect = new CompoundTag();
+        final ListTag<StringTag> sounds = new ListTag<>(StringTag.class);
+        sounds.add(new StringTag("minecraft:block.note_block.harp"));
+        sounds.add(new StringTag("minecraft:intentionally_empty"));
+        effect.put("sound", sounds);
+        BlockItemPacketRewriter26_4.replaceEmptySounds(effect, false);
+        final ListTag<CompoundTag> inlineSounds = effect.getListTag("sound", CompoundTag.class);
+        Assertions.assertNotNull(inlineSounds);
+        Assertions.assertEquals("minecraft:block.note_block.harp", inlineSounds.get(0).getString("sound_id"));
+        Assertions.assertEquals("minecraft:intentionally_empty", inlineSounds.get(1).getString("sound_id"));
+    }
+
+    @Test
+    void testEmptySoundInShowItem() {
+        final CompoundTag instrument = new CompoundTag();
+        instrument.putString("sound_event", "minecraft:intentionally_empty");
+        instrument.putFloat("use_duration", 7F);
+        instrument.putFloat("range", 256F);
+        final CompoundTag components = new CompoundTag();
+        components.put("minecraft:instrument", instrument);
+        final CompoundTag hoverEvent = new CompoundTag();
+        hoverEvent.putString("action", "show_item");
+        hoverEvent.putString("id", "minecraft:goat_horn");
+        hoverEvent.put("components", components);
+        final CompoundTag text = new CompoundTag();
+        text.putString("text", "horn");
+        text.put("hover_event", hoverEvent);
+
+        protocol().getComponentRewriter().processTag(connection(), text);
+        Assertions.assertEquals("minecraft:intentionally_empty", instrument.getCompoundTag("sound_event").getString("sound_id"));
+        Assertions.assertEquals("horn", text.getString("text"));
     }
 
     private static Consumer<ByteBuf> useItem(final int hand) {

@@ -17,6 +17,10 @@
  */
 package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
 
+import com.viaversion.nbt.tag.CompoundTag;
+import com.viaversion.nbt.tag.ListTag;
+import com.viaversion.nbt.tag.StringTag;
+import com.viaversion.nbt.tag.Tag;
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.data.Mappings;
 import com.viaversion.viaversion.api.data.entity.EntityTracker;
@@ -40,6 +44,9 @@ import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPackets
 import com.viaversion.viaversion.rewriter.ParticleRewriter;
 import com.viaversion.viaversion.rewriter.SoundRewriter;
 import com.viaversion.viaversion.rewriter.StructuredItemRewriter;
+import com.viaversion.viaversion.util.Key;
+import java.util.Iterator;
+import java.util.Map;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<ClientboundPacket26_3, ServerboundPacket26_3, Protocol26_3To26_4> {
@@ -198,5 +205,75 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
 
     private static Holder<SoundEvent> emptySound() {
         return Holder.of(new SoundEvent(EMPTY_SOUND, null));
+    }
+
+    /**
+     * Replaces references to the removed empty sound event in NBT data, such as registry entries and item components in text.
+     * They are either left out where the sound is optional, or turned into an inline sound event of the same name, which
+     * the client accepts and plays nothing for.
+     *
+     * @param tag            tag to update in place
+     * @param removeOptional whether every sound in the tag is optional and can be left out
+     */
+    public static void replaceEmptySounds(final Tag tag, final boolean removeOptional) {
+        if (tag instanceof final CompoundTag compoundTag) {
+            final Iterator<Map.Entry<String, Tag>> iterator = compoundTag.entrySet().iterator();
+            while (iterator.hasNext()) {
+                final Map.Entry<String, Tag> entry = iterator.next();
+                if (entry.getKey().equals("sound_id")) {
+                    continue; // Name of an inline sound event
+                }
+
+                final Tag value = entry.getValue();
+                if (isEmptySound(value)) {
+                    if (removeOptional) {
+                        iterator.remove();
+                    } else if (value instanceof StringTag) {
+                        entry.setValue(inlineEmptySound());
+                    }
+                } else if (value instanceof final ListTag<?> listTag && listTag.getElementType() == StringTag.class && containsEmptySound(listTag)) {
+                    // Lists of references can only hold inline sound events alongside it if they all are
+                    final ListTag<CompoundTag> inlineSounds = new ListTag<>(CompoundTag.class);
+                    for (final Tag element : listTag) {
+                        final CompoundTag inlineSound = new CompoundTag();
+                        inlineSound.putString("sound_id", ((StringTag) element).getValue());
+                        inlineSounds.add(inlineSound);
+                    }
+                    entry.setValue(inlineSounds);
+                } else {
+                    replaceEmptySounds(value, removeOptional);
+                }
+            }
+        } else if (tag instanceof final ListTag<?> listTag) {
+            for (final Tag element : listTag) {
+                replaceEmptySounds(element, removeOptional);
+            }
+        }
+    }
+
+    private static boolean containsEmptySound(final ListTag<?> listTag) {
+        for (final Tag element : listTag) {
+            if (isEmptySound(element)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isEmptySound(final Tag tag) {
+        if (tag instanceof final StringTag stringTag) {
+            return isEmptySound(stringTag.getValue());
+        }
+        return tag instanceof final CompoundTag compoundTag && compoundTag.get("sound_id") instanceof final StringTag soundId && isEmptySound(soundId.getValue());
+    }
+
+    private static boolean isEmptySound(final String identifier) {
+        return identifier.equals(EMPTY_SOUND) || identifier.equals(Key.stripMinecraftNamespace(EMPTY_SOUND));
+    }
+
+    private static CompoundTag inlineEmptySound() {
+        final CompoundTag sound = new CompoundTag();
+        sound.putString("sound_id", EMPTY_SOUND);
+        return sound;
     }
 }
