@@ -1,13 +1,13 @@
 # ViaVersion-Early
 
-A private, unofficial fork of [ViaVersion](https://github.com/ViaVersion/ViaVersion). Its only purpose is to support the newest Minecraft snapshot, pre-release or release candidate before upstream ships public support for it. Everything else should stay identical to upstream.
+An unofficial fork of [ViaVersion](https://github.com/ViaVersion/ViaVersion). Its only purpose is to support the newest Minecraft snapshot, pre-release or release candidate before upstream ships public support for it. Everything else should stay identical to upstream.
 
 When asked to "update to the latest snapshot" (or similar), run the whole process below from start to finish without asking for confirmation at each step. Stop and ask only where a step says to.
 
 ## Ground rules
 
 - **Standalone project.** Do not touch, deploy to, or propose changes for any real server as part of this process. Testing happens on a throwaway local server only. Deploying anywhere is a separate request.
-- **Never publish publicly.** No Hangar, Modrinth or Spigot. Releases go only on this private repo's GitHub Releases page. The repo stays private and marked as unofficial.
+- **Public since 2026-12-09, always marked unofficial.** Releases go on this repo's GitHub Releases page and on the fork's own SpigotMC and BukkitDev pages, under the name ViaVersion-Early. Never publish under the plain ViaVersion name, never use upstream's logo or pages, and always say that issues must not be reported upstream. Publishing a release anywhere other than GitHub is done only when asked.
 - **Keep GPL-3.0 intact.** Keep every licence header, and give new files the same header as their neighbours.
 - **Keep the diff against upstream small.** Only add what the new Minecraft version needs. Do not refactor or "improve" upstream code.
 - **Audit before adopting.** Any commit taken from a third-party fork must be read first (see "Borrowing someone else's work").
