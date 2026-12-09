@@ -311,6 +311,52 @@ class Protocol26_4Test extends PlatformTestBase {
     }
 
     @Test
+    void testFlowingFluidsInEnchantments() {
+        // A frost_walker like replace_disk predicate and a location_check requirement naming flowing fluids
+        final CompoundTag matchingFluids = new CompoundTag();
+        matchingFluids.putString("type", "minecraft:matching_fluids");
+        matchingFluids.putString("fluids", "minecraft:flowing_water");
+        final CompoundTag replaceDisk = new CompoundTag();
+        replaceDisk.putString("type", "minecraft:replace_disk");
+        replaceDisk.put("predicate", matchingFluids);
+        final CompoundTag frostedIce = new CompoundTag();
+        frostedIce.putString("id", "minecraft:frosted_ice");
+        replaceDisk.put("block_state", frostedIce);
+        final ListTag<StringTag> fluidList = new ListTag<>(StringTag.class);
+        fluidList.add(new StringTag("minecraft:lava"));
+        fluidList.add(new StringTag("flowing_lava"));
+        fluidList.add(new StringTag("minecraft:flowing_water"));
+        final CompoundTag fluidPredicate = new CompoundTag();
+        fluidPredicate.put("fluids", fluidList);
+        final CompoundTag tagPredicate = new CompoundTag();
+        tagPredicate.putString("fluids", "#minecraft:water");
+        final CompoundTag location = new CompoundTag();
+        location.put("fluid", fluidPredicate);
+        final CompoundTag locationCheck = new CompoundTag();
+        locationCheck.putString("type", "minecraft:location_check");
+        locationCheck.put("predicate", location);
+        final CompoundTag tick = new CompoundTag();
+        tick.put("effect", replaceDisk);
+        tick.put("requirements", locationCheck);
+        final ListTag<CompoundTag> tickEffects = new ListTag<>(CompoundTag.class);
+        tickEffects.add(tick);
+        final CompoundTag effects = new CompoundTag();
+        effects.put("minecraft:location_changed", tickEffects);
+        effects.put("custom", tagPredicate);
+        final CompoundTag enchantment = new CompoundTag();
+        enchantment.put("effects", effects);
+
+        protocol().getRegistryDataRewriter().handle(connection(), "minecraft:enchantment", new RegistryEntry[]{new RegistryEntry("minecraft:test", enchantment)});
+        Assertions.assertEquals("minecraft:water", matchingFluids.getString("fluids"));
+        final ListTag<StringTag> mappedList = fluidPredicate.getListTag("fluids", StringTag.class);
+        Assertions.assertNotNull(mappedList);
+        Assertions.assertEquals(2, mappedList.size(), "still and flowing lava become one entry");
+        Assertions.assertEquals("minecraft:lava", mappedList.get(0).getValue());
+        Assertions.assertEquals("minecraft:water", mappedList.get(1).getValue());
+        Assertions.assertEquals("#minecraft:water", tagPredicate.getString("fluids"));
+    }
+
+    @Test
     void testBundledEnchantmentConditions() {
         // Older servers get the 1.21 enchantments from Via, rewritten by every protocol up to 26.4
         final List<ProtocolPathEntry> path = new ArrayList<>(Via.getManager().getProtocolManager().getProtocolPath(ProtocolVersion.v26_4, ProtocolVersion.v1_21));
