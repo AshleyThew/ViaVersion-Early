@@ -131,6 +131,10 @@ Also say what the tour does not cover: inventory clicks, menus, movement, combat
 - Stop the test server and close the test client.
 - Report: the target build and protocol numbers, whether upstream was rebased in, what changed, the tour results, what was not tested, and the links to the build and the release.
 
+## Daily update check
+
+`.github/workflows/update-check.yml` runs once a day (and on demand). It opens an issue assigned to the maintainer when Mojang publishes a release, pre-release, release candidate or snapshot that `ProtocolVersion.java` does not register, and keeps one open issue listing new commits on upstream `master`. Close the matching issue when the update or rebase is released. It finds its own issues by a hidden `update-check:` marker in the body, so do not remove that line.
+
 ## Known limitations of the current code
 
 - **Online-mode login.** 26.4 replaced the RSA login with an X25519 key exchange. The 26.3 to 26.4 module runs the 26.4 exchange with the client itself, answers the server's old exchange with a secret of its own, and re-encrypts between the two. On Bukkit-family servers (Spigot, Paper) it wraps the server's session service so the server's own Mojang session check asks about the server id the 26.4 client actually used; the server's normal login events and bans still run. The config option `translate-online-mode-login` (default `true`) turns this on. If the hook cannot be installed, ViaVersion logs "26.4+ clients cannot join this server in online mode without a proxy: <reason>" at enable, and such clients are disconnected at login (it fails closed).
