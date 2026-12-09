@@ -79,9 +79,11 @@ public final class BlockBiomes26_4 {
         final double[] fiddleY = new double[PADDED_COUNT];
         final double[] fiddleZ = new double[PADDED_COUNT];
         final double[] squares = new double[SQUARES];
-        final byte[] blockCells = new byte[ChunkSection.SIZE];
-        final int[] cellIndexes = new int[PADDED_COUNT];
-        final int[] paletteIds = new int[PADDED_COUNT];
+        // The different biomes of the cells, and which of them every cell and block has
+        final int[] biomes = new int[PADDED_COUNT];
+        final byte[] cellBiomes = new byte[PADDED_COUNT];
+        final byte[] blockBiomeIndexes = new byte[ChunkSection.SIZE];
+        final int[] paletteIndexes = new int[PADDED_COUNT];
         final byte[] indexes = new byte[ChunkSection.SIZE];
         final int minCellX = chunkX << 2;
         final int minCellZ = chunkZ << 2;
@@ -96,8 +98,9 @@ public final class BlockBiomes26_4 {
 
             final int minCellY = (minSection + section) << 2;
             fillFiddles(seed, minCellX, minCellY, minCellZ, fiddleX, fiddleY, fiddleZ);
-            fillBlockCells(cells, fiddleX, fiddleY, fiddleZ, squares, blockCells);
-            blockBiomes[section] = palette(cells, blockCells, cellIndexes, paletteIds, indexes);
+            final int biomeCount = fillCellBiomes(cells, biomes, cellBiomes);
+            fillBlockBiomes(cellBiomes, fiddleX, fiddleY, fiddleZ, squares, blockBiomeIndexes);
+            blockBiomes[section] = palette(biomes, biomeCount, blockBiomeIndexes, paletteIndexes, indexes);
         }
         return blockBiomes;
     }
@@ -180,11 +183,36 @@ public final class BlockBiomes26_4 {
     }
 
     /**
-     * Resolves the cell every block takes its biome from. Blocks are walked by the eight cells around them, as all blocks
-     * between the same cells only differ in how far they are into the cell on each axis.
+     * Numbers the different biomes of the cells in the order they first appear in them.
+     *
+     * @param cells      biome of every cell
+     * @param biomes     filled with the different biomes
+     * @param cellBiomes filled with the number of the biome of every cell
+     * @return number of different biomes
      */
-    private static void fillBlockCells(final int[] cells, final double[] fiddleX, final double[] fiddleY, final double[] fiddleZ,
-                                       final double[] squares, final byte[] blockCells) {
+    private static int fillCellBiomes(final int[] cells, final int[] biomes, final byte[] cellBiomes) {
+        int count = 0;
+        for (int cell = 0; cell < PADDED_COUNT; cell++) {
+            final int biome = cells[cell];
+            int index = 0;
+            while (index < count && biomes[index] != biome) {
+                index++;
+            }
+            if (index == count) {
+                biomes[count++] = biome;
+            }
+            cellBiomes[cell] = (byte) index;
+        }
+        return count;
+    }
+
+    /**
+     * Resolves the biome of every block, as the number {@link #fillCellBiomes} gave the biome of the cell it takes it from.
+     * Blocks are walked by the eight cells around them, as all blocks between the same cells only differ in how far they are
+     * into the cell on each axis.
+     */
+    private static void fillBlockBiomes(final byte[] cellBiomes, final double[] fiddleX, final double[] fiddleY, final double[] fiddleZ,
+                                        final double[] squares, final byte[] blockBiomes) {
         final double[] partial = new double[8];
         for (int parentY = -1; parentY < CELLS; parentY++) {
             final int minY = Math.max(0, (parentY << 2) + 2);
@@ -198,10 +226,10 @@ public final class BlockBiomes26_4 {
 
                     // Index of the corner with the lowest coordinates, the other corners are one cell further on each axis
                     final int corner = ((parentY + 1) * PADDED + parentZ + 1) * PADDED + parentX + 1;
-                    final int first = cells[corner];
+                    final byte first = cellBiomes[corner];
                     boolean uniform = true;
                     for (int i = 1; i < 8 && uniform; i++) {
-                        uniform = cells[corner + CORNER_OFFSETS[i]] == first;
+                        uniform = cellBiomes[corner + CORNER_OFFSETS[i]] == first;
                     }
 
                     if (uniform) {
@@ -209,7 +237,7 @@ public final class BlockBiomes26_4 {
                             for (int z = minZ; z < maxZ; z++) {
                                 final int row = y << 8 | z << 4;
                                 for (int x = minX; x < maxX; x++) {
-                                    blockCells[row | x] = (byte) corner;
+                                    blockBiomes[row | x] = first;
                                 }
                             }
                         }
@@ -250,7 +278,7 @@ public final class BlockBiomes26_4 {
                                         closestDistance = distance;
                                     }
                                 }
-                                blockCells[row | x] = (byte) (corner + CORNER_OFFSETS[closest]);
+                                blockBiomes[row | x] = cellBiomes[corner + CORNER_OFFSETS[closest]];
                             }
                         }
                     }
@@ -260,29 +288,33 @@ public final class BlockBiomes26_4 {
     }
 
     /**
-     * Builds the palette of a section from the cell every block takes its biome from, with the biomes in the order they first appear.
+     * Builds the palette of a section from the biome of every block, with the biomes in the order they first appear.
+     *
+     * @param biomes            the different biomes of the cells
+     * @param biomeCount        number of different biomes
+     * @param blockBiomes       number of the biome of every block
+     * @param paletteIndexes    filled with the palette index of every biome number
+     * @param indexes           filled with the palette index of every block, unless they are the same as its biome numbers
      */
-    private static DataPalette palette(final int[] cells, final byte[] blockCells, final int[] cellIndexes, final int[] paletteIds, final byte[] indexes) {
-        Arrays.fill(cellIndexes, -1);
+    private static DataPalette palette(final int[] biomes, final int biomeCount, final byte[] blockBiomes, final int[] paletteIndexes, final byte[] indexes) {
+        Arrays.fill(paletteIndexes, 0, biomeCount, -1);
         int size = 0;
-        for (int i = 0; i < ChunkSection.SIZE; i++) {
-            final int cell = blockCells[i] & 0xFF;
-            int index = cellIndexes[cell];
-            if (index == -1) {
-                // Only ever a handful of biomes
-                final int biome = cells[cell];
-                index = 0;
-                while (index < size && paletteIds[index] != biome) {
-                    index++;
-                }
-                if (index == size) {
-                    paletteIds[size++] = biome;
-                }
-                cellIndexes[cell] = index;
+        boolean sameOrder = true;
+        // Only up to the first block of the last biome to show up, usually well before the end
+        for (int i = 0; i < ChunkSection.SIZE && size < biomeCount; i++) {
+            final int biome = blockBiomes[i] & 0xFF;
+            if (paletteIndexes[biome] == -1) {
+                sameOrder &= biome == size;
+                paletteIndexes[biome] = size++;
             }
-            indexes[i] = (byte) index;
         }
 
+        final int[] paletteIds = new int[size];
+        for (int biome = 0; biome < biomeCount; biome++) {
+            if (paletteIndexes[biome] != -1) {
+                paletteIds[paletteIndexes[biome]] = biomes[biome];
+            }
+        }
         final DataPaletteImpl palette = new DataPaletteImpl(ChunkSection.SIZE, size);
         for (int i = 0; i < size; i++) {
             palette.addId(paletteIds[i]);
@@ -291,12 +323,23 @@ public final class BlockBiomes26_4 {
             return palette;
         }
 
+        // Biomes that showed up in the order they are numbered in keep their numbers, which are then the palette indexes
+        final byte[] values;
+        if (sameOrder) {
+            values = blockBiomes;
+        } else {
+            for (int i = 0; i < ChunkSection.SIZE; i++) {
+                indexes[i] = (byte) paletteIndexes[blockBiomes[i] & 0xFF];
+            }
+            values = indexes;
+        }
+
         // Packed with the bits the palette is written with, so writing it does not pack it again
         final int bitsPerValue = Math.max(1, MathUtil.ceilLog2(size));
         final int valuesPerLong = 64 / bitsPerValue;
-        final long[] values = new long[(ChunkSection.SIZE + valuesPerLong - 1) / valuesPerLong];
-        CompactArrayUtil.packWithPadding(indexes, values, bitsPerValue);
-        palette.setPaletteIndexes(values, bitsPerValue, valuesPerLong);
+        final long[] packed = new long[(ChunkSection.SIZE + valuesPerLong - 1) / valuesPerLong];
+        CompactArrayUtil.packWithPadding(values, packed, bitsPerValue);
+        palette.setPaletteIndexes(packed, bitsPerValue, valuesPerLong);
         return palette;
     }
 

@@ -131,6 +131,75 @@ class BlockBiomes26_4Test {
     }
 
     @Test
+    void testBiomeBordersMatchReference() {
+        // A few biomes split by flat borders at any angle, as in real worlds, so they first show up in the blocks in all kinds
+        // of orders compared to the cells, and some only in cells no block takes its biome from
+        final Random random = new Random(2604);
+        final BiomePaletteType26_4 type = new BiomePaletteType26_4(MathUtil.ceilLog2(300));
+        for (int round = 0; round < 600; round++) {
+            final int sections = 1 + random.nextInt(4);
+            final int borders = 1 + random.nextInt(3);
+            final double[][] planes = new double[borders][];
+            final int[] biomes = new int[borders + 1];
+            for (int i = 0; i < biomes.length; i++) {
+                biomes[i] = random.nextInt(300);
+            }
+            final int chunkX = random.nextInt(200) - 100;
+            final int chunkZ = random.nextInt(200) - 100;
+            final int minSection = random.nextInt(9) - 6;
+            for (int i = 0; i < borders; i++) {
+                // Through a random point of the chunk, the column of cells around it included
+                final double x = (chunkX << 2) - 1 + random.nextDouble() * 6;
+                final double y = (minSection << 2) - 1 + random.nextDouble() * (sections * 4 + 2);
+                final double z = (chunkZ << 2) - 1 + random.nextDouble() * 6;
+                final double normalX = random.nextGaussian();
+                final double normalY = random.nextInt(3) == 0 ? random.nextGaussian() : 0;
+                final double normalZ = random.nextGaussian();
+                planes[i] = new double[]{normalX, normalY, normalZ, -(normalX * x + normalY * y + normalZ * z)};
+            }
+
+            final DataPalette[][] chunks = new DataPalette[9][];
+            for (int chunk = 0; chunk < 9; chunk++) {
+                if (chunk != CENTER && random.nextInt(5) == 0) {
+                    continue; // Unknown neighbour
+                }
+                chunks[chunk] = new DataPalette[sections];
+                for (int section = 0; section < sections; section++) {
+                    final DataPaletteImpl cells = new DataPaletteImpl(ChunkSection.BIOME_SIZE);
+                    for (int i = 0; i < ChunkSection.BIOME_SIZE; i++) {
+                        final int x = ((chunkX + chunk % 3 - 1) << 2) + (i & 3);
+                        final int y = ((minSection + section) << 2) + (i >> 4);
+                        final int z = ((chunkZ + chunk / 3 - 1) << 2) + (i >> 2 & 3);
+                        int side = 0;
+                        for (final double[] plane : planes) {
+                            if (plane[0] * x + plane[1] * y + plane[2] * z + plane[3] > 0) {
+                                side++;
+                            }
+                        }
+                        cells.setIdAt(i, biomes[side]);
+                    }
+                    chunks[chunk][section] = cells;
+                }
+            }
+
+            final long seed = random.nextLong();
+            final DataPalette[] expected = BlockBiomesReference26_4.toBlockBiomes(chunks, chunkX, chunkZ, minSection, seed);
+            final DataPalette[] actual = BlockBiomes26_4.toBlockBiomes(chunks, chunkX, chunkZ, minSection, seed);
+            Assertions.assertEquals(expected.length, actual.length);
+            for (int section = 0; section < expected.length; section++) {
+                Assertions.assertEquals(expected[section].size(), actual[section].size(), "palette size, round " + round);
+                for (int i = 0; i < expected[section].size(); i++) {
+                    Assertions.assertEquals(expected[section].idByIndex(i), actual[section].idByIndex(i), "palette order, round " + round);
+                }
+                for (int i = 0; i < ChunkSection.SIZE; i++) {
+                    Assertions.assertEquals(expected[section].idAt(i), actual[section].idAt(i), "biome of block " + i + ", round " + round);
+                }
+                Assertions.assertEquals(written(type, expected[section]), written(type, actual[section]), "written section, round " + round);
+            }
+        }
+    }
+
+    @Test
     void testBordersChanged() {
         // Whenever changing one cell changes the block biomes of a neighbour, the border check has to say so
         final Random random = new Random(264);
