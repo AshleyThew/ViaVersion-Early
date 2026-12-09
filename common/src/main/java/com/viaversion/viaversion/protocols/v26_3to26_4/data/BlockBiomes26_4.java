@@ -38,6 +38,9 @@ public final class BlockBiomes26_4 {
     // Cells of a section with one more cell on every side
     private static final int PADDED = CELLS + 2;
     private static final int PADDED_COUNT = PADDED * PADDED * PADDED;
+    // Groups of eight cells around blocks, by the corner with the lowest coordinates
+    private static final int CORNERS = CELLS + 1;
+    private static final int CORNERS_COUNT = CORNERS * CORNERS * CORNERS;
     private static final long LCG_MULTIPLIER = 6364136223846793005L;
     private static final long LCG_INCREMENT = 1442695040888963407L;
     // Offset of each corner from the one with the lowest coordinates, in the corner order of vanilla
@@ -79,6 +82,9 @@ public final class BlockBiomes26_4 {
         final double[] fiddleY = new double[PADDED_COUNT];
         final double[] fiddleZ = new double[PADDED_COUNT];
         final double[] squares = new double[SQUARES];
+        // Which groups of eight cells have more than one biome, and the cells the blocks between them need the offsets of
+        final boolean[] mixedCorners = new boolean[CORNERS_COUNT];
+        final boolean[] neededFiddles = new boolean[PADDED_COUNT];
         // The different biomes of the cells, and which of them every cell and block has
         final int[] biomes = new int[PADDED_COUNT];
         final byte[] cellBiomes = new byte[PADDED_COUNT];
@@ -97,9 +103,10 @@ public final class BlockBiomes26_4 {
             }
 
             final int minCellY = (minSection + section) << 2;
-            fillFiddles(seed, minCellX, minCellY, minCellZ, fiddleX, fiddleY, fiddleZ);
             final int biomeCount = fillCellBiomes(cells, biomes, cellBiomes);
-            fillBlockBiomes(cellBiomes, fiddleX, fiddleY, fiddleZ, squares, blockBiomeIndexes);
+            fillMixedCorners(cellBiomes, mixedCorners, neededFiddles);
+            fillFiddles(seed, minCellX, minCellY, minCellZ, neededFiddles, fiddleX, fiddleY, fiddleZ);
+            fillBlockBiomes(cellBiomes, mixedCorners, fiddleX, fiddleY, fiddleZ, squares, blockBiomeIndexes);
             blockBiomes[section] = palette(biomes, biomeCount, blockBiomeIndexes, paletteIndexes, indexes);
         }
         return blockBiomes;
@@ -207,13 +214,46 @@ public final class BlockBiomes26_4 {
     }
 
     /**
+     * Finds the groups of eight cells that do not all have the same biome, as only the blocks between those need the offsets
+     * of the cells.
+     *
+     * @param cellBiomes    number of the biome of every cell
+     * @param mixedCorners  filled with whether the cells of each group differ, by the group's corner with the lowest coordinates
+     * @param neededFiddles filled with whether the offsets of each cell are needed
+     */
+    private static void fillMixedCorners(final byte[] cellBiomes, final boolean[] mixedCorners, final boolean[] neededFiddles) {
+        Arrays.fill(neededFiddles, false);
+        int index = 0;
+        for (int parentY = -1; parentY < CELLS; parentY++) {
+            for (int parentZ = -1; parentZ < CELLS; parentZ++) {
+                for (int parentX = -1; parentX < CELLS; parentX++) {
+                    final int corner = ((parentY + 1) * PADDED + parentZ + 1) * PADDED + parentX + 1;
+                    final byte first = cellBiomes[corner];
+                    boolean uniform = true;
+                    for (int i = 1; i < 8 && uniform; i++) {
+                        uniform = cellBiomes[corner + CORNER_OFFSETS[i]] == first;
+                    }
+
+                    mixedCorners[index++] = !uniform;
+                    if (!uniform) {
+                        for (int i = 0; i < 8; i++) {
+                            neededFiddles[corner + CORNER_OFFSETS[i]] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Resolves the biome of every block, as the number {@link #fillCellBiomes} gave the biome of the cell it takes it from.
      * Blocks are walked by the eight cells around them, as all blocks between the same cells only differ in how far they are
      * into the cell on each axis.
      */
-    private static void fillBlockBiomes(final byte[] cellBiomes, final double[] fiddleX, final double[] fiddleY, final double[] fiddleZ,
-                                        final double[] squares, final byte[] blockBiomes) {
+    private static void fillBlockBiomes(final byte[] cellBiomes, final boolean[] mixedCorners, final double[] fiddleX, final double[] fiddleY,
+                                        final double[] fiddleZ, final double[] squares, final byte[] blockBiomes) {
         final double[] partial = new double[8];
+        int index = 0;
         for (int parentY = -1; parentY < CELLS; parentY++) {
             final int minY = Math.max(0, (parentY << 2) + 2);
             final int maxY = Math.min(16, (parentY << 2) + 6);
@@ -226,13 +266,8 @@ public final class BlockBiomes26_4 {
 
                     // Index of the corner with the lowest coordinates, the other corners are one cell further on each axis
                     final int corner = ((parentY + 1) * PADDED + parentZ + 1) * PADDED + parentX + 1;
-                    final byte first = cellBiomes[corner];
-                    boolean uniform = true;
-                    for (int i = 1; i < 8 && uniform; i++) {
-                        uniform = cellBiomes[corner + CORNER_OFFSETS[i]] == first;
-                    }
-
-                    if (uniform) {
+                    if (!mixedCorners[index++]) {
+                        final byte first = cellBiomes[corner];
                         for (int y = minY; y < maxY; y++) {
                             for (int z = minZ; z < maxZ; z++) {
                                 final int row = y << 8 | z << 4;
@@ -384,11 +419,17 @@ public final class BlockBiomes26_4 {
         return uniform;
     }
 
-    private static void fillFiddles(final long seed, final int minCellX, final int minCellY, final int minCellZ, final double[] fiddleX, final double[] fiddleY, final double[] fiddleZ) {
-        int index = 0;
+    private static void fillFiddles(final long seed, final int minCellX, final int minCellY, final int minCellZ, final boolean[] needed,
+                                    final double[] fiddleX, final double[] fiddleY, final double[] fiddleZ) {
+        int index = -1;
         for (int y = minCellY - 1; y <= minCellY + CELLS; y++) {
             for (int z = minCellZ - 1; z <= minCellZ + CELLS; z++) {
                 for (int x = minCellX - 1; x <= minCellX + CELLS; x++) {
+                    index++;
+                    if (!needed[index]) {
+                        continue;
+                    }
+
                     long fiddleSeed = next(seed, x);
                     fiddleSeed = next(fiddleSeed, y);
                     fiddleSeed = next(fiddleSeed, z);
@@ -400,7 +441,6 @@ public final class BlockBiomes26_4 {
                     fiddleY[index] = fiddle(fiddleSeed);
                     fiddleSeed = next(fiddleSeed, seed);
                     fiddleZ[index] = fiddle(fiddleSeed);
-                    index++;
                 }
             }
         }
