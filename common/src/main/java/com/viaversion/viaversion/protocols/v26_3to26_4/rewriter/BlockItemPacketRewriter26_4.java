@@ -18,7 +18,9 @@
 package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
 
 import com.viaversion.nbt.tag.CompoundTag;
+import com.viaversion.nbt.tag.IntTag;
 import com.viaversion.nbt.tag.ListTag;
+import com.viaversion.nbt.tag.NumberTag;
 import com.viaversion.nbt.tag.StringTag;
 import com.viaversion.nbt.tag.Tag;
 import com.viaversion.viaversion.api.connection.UserConnection;
@@ -47,6 +49,9 @@ import com.viaversion.viaversion.rewriter.ParticleRewriter;
 import com.viaversion.viaversion.rewriter.SoundRewriter;
 import com.viaversion.viaversion.rewriter.StructuredItemRewriter;
 import com.viaversion.viaversion.util.Key;
+import com.viaversion.viaversion.util.TagUtil;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.util.Iterator;
 import java.util.Map;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -55,6 +60,7 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
 
     // Removed from the registry, sounds are left out instead
     private static final String EMPTY_SOUND = "minecraft:intentionally_empty";
+    private static final Object2IntMap<String> DEFAULT_MAX_DAMAGE = defaultMaxDamage();
 
     public BlockItemPacketRewriter26_4(final Protocol26_3To26_4 protocol) {
         super(protocol);
@@ -145,9 +151,111 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
     }
 
     @Override
+    protected void handleItemDataComponentsToClient(final UserConnection connection, final Item item, final StructuredDataContainer container) {
+        super.handleItemDataComponentsToClient(connection, item, container);
+
+        // 26.4 clients reject items without durability left wherever an item is built from a template
+        final Integer damage = container.get(StructuredDataKey.DAMAGE);
+        if (damage == null) {
+            return;
+        }
+
+        final int maxDamage = maxDamage(container, protocol.getMappingData().getFullItemMappings().mappedIdentifier(item.identifier()));
+        if (maxDamage > 0 && damage >= maxDamage) {
+            saveTag(createCustomTag(item), new IntTag(damage), "damage");
+            container.set(StructuredDataKey.DAMAGE, maxDamage - 1);
+        }
+    }
+
+    @Override
+    protected void restoreBackupData(final Item item, final StructuredDataContainer container, final CompoundTag customData) {
+        super.restoreBackupData(item, container, customData);
+        if (removeBackupTag(customData, "damage") instanceof final IntTag originalDamage) {
+            // Only while the item still has the damage it was sent with
+            final Integer damage = container.get(StructuredDataKey.DAMAGE);
+            final int maxDamage = maxDamage(container, protocol.getMappingData().getFullItemMappings().identifier(item.identifier()));
+            if (damage != null && damage == maxDamage - 1) {
+                container.set(StructuredDataKey.DAMAGE, originalDamage.asInt());
+            }
+        }
+    }
+
+    @Override
     protected void handleItemDataComponentsToServer(final UserConnection connection, final Item item, final StructuredDataContainer container) {
         downgradeData(container);
         super.handleItemDataComponentsToServer(connection, item, container);
+    }
+
+    private static int maxDamage(final StructuredDataContainer container, @Nullable final String identifier) {
+        if (container.hasValue(StructuredDataKey.UNBREAKABLE1_21_5) || container.hasEmpty(StructuredDataKey.MAX_DAMAGE)) {
+            return 0;
+        }
+        final Integer maxDamage = container.get(StructuredDataKey.MAX_DAMAGE);
+        return maxDamage != null ? maxDamage : defaultMaxDamage(identifier);
+    }
+
+    /**
+     * Lowers the damage of an item in text or dialog data to one below its max damage if it has no durability left,
+     * as 26.4 clients would show nothing in its place.
+     *
+     * @param identifier    item identifier
+     * @param componentsTag item data components
+     */
+    public static void replaceZeroDurability(@Nullable final String identifier, final CompoundTag componentsTag) {
+        final NumberTag damage = TagUtil.getNamespacedNumberTag(componentsTag, "damage");
+        if (damage == null || TagUtil.containsNamespaced(componentsTag, "unbreakable")
+            || componentsTag.contains("!minecraft:max_damage") || componentsTag.contains("!max_damage")) {
+            return;
+        }
+
+        final NumberTag maxDamageTag = TagUtil.getNamespacedNumberTag(componentsTag, "max_damage");
+        final int maxDamage = maxDamageTag != null ? maxDamageTag.asInt() : defaultMaxDamage(identifier);
+        if (maxDamage > 0 && damage.asInt() >= maxDamage) {
+            componentsTag.putInt(TagUtil.getNamespacedTagKey(componentsTag, "damage"), maxDamage - 1);
+        }
+    }
+
+    private static int defaultMaxDamage(@Nullable final String identifier) {
+        return identifier != null ? DEFAULT_MAX_DAMAGE.getInt(Key.stripMinecraftNamespace(identifier)) : 0;
+    }
+
+    private static Object2IntMap<String> defaultMaxDamage() {
+        // Same in 26.3 and 26.4
+        final Object2IntMap<String> maxDamage = new Object2IntOpenHashMap<>();
+        final String[] tools = {"sword", "shovel", "pickaxe", "axe", "hoe", "spear"};
+        final String[] toolMaterials = {"wooden", "stone", "copper", "iron", "golden", "diamond", "netherite"};
+        final int[] toolDurability = {59, 131, 190, 250, 32, 1561, 2031};
+        for (int i = 0; i < toolMaterials.length; i++) {
+            for (final String tool : tools) {
+                maxDamage.put(toolMaterials[i] + "_" + tool, toolDurability[i]);
+            }
+        }
+
+        final String[] armorPieces = {"helmet", "chestplate", "leggings", "boots"};
+        final int[] armorDurability = {11, 16, 15, 13};
+        final String[] armorMaterials = {"leather", "chainmail", "iron", "copper", "golden", "diamond", "netherite"};
+        final int[] armorMultiplier = {5, 15, 15, 11, 7, 33, 37};
+        for (int i = 0; i < armorMaterials.length; i++) {
+            for (int j = 0; j < armorPieces.length; j++) {
+                maxDamage.put(armorMaterials[i] + "_" + armorPieces[j], armorDurability[j] * armorMultiplier[i]);
+            }
+        }
+
+        maxDamage.put("turtle_helmet", 275);
+        maxDamage.put("wolf_armor", 64);
+        maxDamage.put("elytra", 432);
+        maxDamage.put("mace", 500);
+        maxDamage.put("trident", 250);
+        maxDamage.put("bow", 384);
+        maxDamage.put("crossbow", 465);
+        maxDamage.put("shield", 336);
+        maxDamage.put("shears", 238);
+        maxDamage.put("brush", 64);
+        maxDamage.put("fishing_rod", 64);
+        maxDamage.put("flint_and_steel", 64);
+        maxDamage.put("carrot_on_a_stick", 25);
+        maxDamage.put("warped_fungus_on_a_stick", 100);
+        return maxDamage;
     }
 
     // public for VB

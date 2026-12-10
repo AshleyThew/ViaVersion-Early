@@ -36,6 +36,7 @@ public final class ComponentRewriter26_4 extends NBTComponentRewriter<Clientboun
         if (componentsTag != null) {
             // The empty sound event was removed, such as from instruments, jukebox songs and consume effects
             BlockItemPacketRewriter26_4.replaceEmptySounds(componentsTag, false);
+            BlockItemPacketRewriter26_4.replaceZeroDurability(itemTag.getString("id"), componentsTag);
         }
     }
 }
