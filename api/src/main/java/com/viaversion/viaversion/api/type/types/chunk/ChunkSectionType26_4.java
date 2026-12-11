@@ -22,50 +22,15 @@
  */
 package com.viaversion.viaversion.api.type.types.chunk;
 
-import com.viaversion.viaversion.api.minecraft.chunks.Chunk;
-import com.viaversion.viaversion.api.minecraft.chunks.ChunkSection;
-import com.viaversion.viaversion.api.minecraft.chunks.ChunkSectionImpl;
 import com.viaversion.viaversion.api.minecraft.chunks.PaletteType;
-import io.netty.buffer.ByteBuf;
 
-/**
- * Chunk section with per block biomes; the {@link PaletteType#BIOMES} palette holds {@link ChunkSection#SIZE} values.
- */
-public final class ChunkSectionType26_4 extends ChunkSectionType1_18 {
+// Biomes are no longer stored in 4x4x4 cells, but per block, with up to 8 bits for local palettes
+public final class ChunkSectionType26_4 extends ChunkSectionType26_1 {
 
     public ChunkSectionType26_4(final int globalPaletteBlockBits, final int globalPaletteBiomeBits) {
         super(
             new PaletteType1_21_5(PaletteType.BLOCKS, globalPaletteBlockBits),
-            new BiomePaletteType26_4(globalPaletteBiomeBits)
+            ChunkBiomesType26_4.biomePaletteType(globalPaletteBiomeBits)
         );
-    }
-
-    @Override
-    public ChunkSection read(final ByteBuf buffer) {
-        final ChunkSection chunkSection = new ChunkSectionImpl();
-        chunkSection.setNonAirBlocksCount(buffer.readShort());
-        chunkSection.setFluidCount(buffer.readShort());
-        chunkSection.addPalette(PaletteType.BLOCKS, blockPaletteType.read(buffer));
-        chunkSection.addPalette(PaletteType.BIOMES, biomePaletteType.read(buffer));
-        return chunkSection;
-    }
-
-    @Override
-    public void write(final ByteBuf buffer, final ChunkSection section) {
-        buffer.writeShort(section.getNonAirBlocksCount());
-        buffer.writeShort(section.getFluidCount());
-        blockPaletteType.write(buffer, section.palette(PaletteType.BLOCKS));
-        biomePaletteType.write(buffer, section.palette(PaletteType.BIOMES));
-    }
-
-    @Override
-    public int serializedSize(final Chunk chunk) {
-        int length = 0;
-        for (final ChunkSection section : chunk.getSections()) {
-            length += Short.BYTES + Short.BYTES // non-air and fluid count
-                + blockPaletteType.serializedSize(section.palette(PaletteType.BLOCKS))
-                + biomePaletteType.serializedSize(section.palette(PaletteType.BIOMES));
-        }
-        return length;
     }
 }

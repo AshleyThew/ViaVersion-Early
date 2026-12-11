@@ -17,10 +17,7 @@
  */
 package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
 
-import com.viaversion.viaversion.api.connection.UserConnection;
-import com.viaversion.viaversion.api.data.entity.EntityTracker;
 import com.viaversion.viaversion.api.data.entity.TrackedEntity;
-import com.viaversion.viaversion.api.minecraft.GameMode;
 import com.viaversion.viaversion.api.minecraft.entities.EntityType;
 import com.viaversion.viaversion.api.minecraft.entities.EntityTypes26_4;
 import com.viaversion.viaversion.api.minecraft.entitydata.types.EntityDataTypes26_3;
@@ -30,17 +27,14 @@ import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket2
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ServerboundPackets26_3;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
-import com.viaversion.viaversion.protocols.v26_3to26_4.storage.EntityHeadRotation;
+import com.viaversion.viaversion.protocols.v26_3to26_4.storage.HeadYawStorage;
 import com.viaversion.viaversion.protocols.v26_3to26_4.storage.ProtocolStorables26_4;
 import com.viaversion.viaversion.rewriter.EntityRewriter;
 
 public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPacket26_3, Protocol26_3To26_4> {
 
-    private static final int STEPPED_POSITION_PATH = 1;
+    private static final int ENTITY_PATHS_SUBSCRIPTION_ID = 5;
     private static final int CANCEL_USE_ITEM_ACTION = 7;
-    private static final int OFF_HAND = 1;
-    private static final int HOTBAR_SLOTS = 9;
-    private static final int ZOMBIE_FROSTBITE_CONVERSION_INDEX = 19;
 
     public EntityPacketRewriter26_4(final Protocol26_3To26_4 protocol) {
         super(protocol);
@@ -48,8 +42,21 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
 
     @Override
     public void registerPackets() {
-        protocol.replaceClientbound(ClientboundPackets26_3.LOGIN, wrapper -> {
-            final int entityId = wrapper.passthrough(Types.INT);
+        protocol.appendClientbound(ClientboundPackets26_3.RESPAWN, wrapper -> {
+            wrapper.resetReader();
+
+            wrapper.passthrough(Types.VAR_INT); // Dimension
+            wrapper.passthrough(Types.STRING); // World
+
+            storeBiomeZoomSeed(wrapper);
+            wrapper.passthrough(Types.VAR_INT); // Gamemode
+            wrapper.passthrough(Types.OPTIONAL_VAR_INT); // Previous gamemode
+            wrapper.read(Types.BOOLEAN); // Debug
+        });
+        protocol.appendClientbound(ClientboundPackets26_3.LOGIN, wrapper -> {
+            wrapper.resetReader();
+
+            wrapper.passthrough(Types.INT); // Entity ID
             wrapper.passthrough(Types.BOOLEAN); // Hardcore
             wrapper.passthrough(Types.STRING_ARRAY); // World List
             wrapper.passthrough(Types.VAR_INT); // Max players
@@ -58,28 +65,31 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
             wrapper.passthrough(Types.BOOLEAN); // Reduced debug info
             wrapper.passthrough(Types.BOOLEAN); // Show death screen
             wrapper.passthrough(Types.BOOLEAN); // Limited crafting
-            handleSpawnInfo(wrapper);
-            trackPlayer(wrapper.user(), entityId);
+
+            wrapper.passthrough(Types.VAR_INT);
+            wrapper.passthrough(Types.STRING);
+
+            storeBiomeZoomSeed(wrapper);
+            wrapper.passthrough(Types.VAR_INT); // Gamemode
+            wrapper.passthrough(Types.OPTIONAL_VAR_INT); // Previous gamemode
+            wrapper.read(Types.BOOLEAN); // Debug
         });
 
-        protocol.replaceClientbound(ClientboundPackets26_3.RESPAWN, this::handleSpawnInfo);
-
-        // Clients as of 26.4 also set the head rotation from position syncs, keep it where the server last put it
-        protocol.appendClientbound(ClientboundPackets26_3.ADD_ENTITY, wrapper -> {
-            final int entityId = wrapper.get(Types.VAR_INT, 0);
-            final byte yHeadRot = wrapper.get(Types.BYTE, 2);
-            storeHeadRotation(wrapper.user(), entityId, yHeadRot);
-        });
-        protocol.registerClientbound(ClientboundPackets26_3.ROTATE_HEAD, wrapper -> {
-            final int entityId = wrapper.passthrough(Types.VAR_INT);
-            final byte yHeadRot = wrapper.passthrough(Types.BYTE);
-            storeHeadRotation(wrapper.user(), entityId, yHeadRot);
+        protocol.registerServerbound(ServerboundPackets26_3.PLAYER_ACTION, wrapper -> {
+            final int action = wrapper.read(Types.VAR_INT);
+            if (action == CANCEL_USE_ITEM_ACTION) {
+                wrapper.cancel();
+                return;
+            }
+            wrapper.write(Types.VAR_INT, action > CANCEL_USE_ITEM_ACTION ? action - 1 : action);
         });
 
+        protocol.registerClientbound(ClientboundPackets26_3.MOVE_ENTITY_POS, this::handleVecDelta);
+        protocol.registerClientbound(ClientboundPackets26_3.MOVE_ENTITY_POS_ROT, this::handleVecDelta);
         protocol.registerClientbound(ClientboundPackets26_3.ENTITY_POSITION_SYNC, wrapper -> {
             final int entityId = wrapper.passthrough(Types.VAR_INT);
             final int pathType = wrapper.passthrough(Types.VAR_INT);
-            if (pathType == STEPPED_POSITION_PATH) {
+            if (pathType == 1) { // Stepped path
                 final int steps = wrapper.passthrough(Types.VAR_INT);
                 for (int i = 0; i < steps; i++) {
                     wrapper.passthrough(Types.DOUBLE); // X
@@ -87,7 +97,7 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
                     wrapper.passthrough(Types.DOUBLE); // Z
                     wrapper.passthrough(Types.VAR_INT); // Ticks
                 }
-                wrapper.write(Types.BOOLEAN, false); // Start immediately; steps were always queued behind the running ones
+                wrapper.write(Types.BOOLEAN, false); // Start immediately
             } else {
                 wrapper.passthrough(Types.DOUBLE); // X
                 wrapper.passthrough(Types.DOUBLE); // Y
@@ -97,90 +107,60 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
             final float yRot = wrapper.passthrough(Types.FLOAT);
             wrapper.passthrough(Types.FLOAT); // X rot
 
+            // Write the last head rotation sent, fall back to body rotation
             final TrackedEntity entity = tracker(wrapper.user()).entity(entityId);
-            final EntityHeadRotation headRotation = entity != null ? entity.get(EntityHeadRotation.class) : null;
-            wrapper.write(Types.FLOAT, headRotation != null ? headRotation.yHeadRot() : yRot);
+            final HeadYawStorage headYawStorage = entity != null ? entity.get(HeadYawStorage.class) : null;
+            wrapper.write(Types.FLOAT, headYawStorage != null ? headYawStorage.headYaw() * 360F / 256F : yRot); // Y head rot
         });
 
-        protocol.registerClientbound(ClientboundPackets26_3.MOVE_ENTITY_POS, this::handleSteppedMovement);
-        protocol.registerClientbound(ClientboundPackets26_3.MOVE_ENTITY_POS_ROT, this::handleSteppedMovement);
-
-        // Keep track of what cancelling the use of an item needs
-        protocol.appendClientbound(ClientboundPackets26_3.SET_HELD_SLOT, wrapper -> {
-            final int slot = wrapper.passthrough(Types.VAR_INT);
-            storables(wrapper).setSelectedSlot(slot);
+        protocol.appendClientbound(ClientboundPackets26_3.ADD_ENTITY, wrapper -> {
+            final int entityId = wrapper.get(Types.VAR_INT, 0);
+            final byte headYaw = wrapper.get(Types.BYTE, 2);
+            storeHeadYaw(wrapper, entityId, headYaw);
         });
-        protocol.appendServerbound(ServerboundPackets26_3.SET_CARRIED_ITEM, wrapper -> {
-            final short slot = wrapper.passthrough(Types.SHORT);
-            storables(wrapper).setSelectedSlot(slot);
-        });
-        protocol.appendServerbound(ServerboundPackets26_3.USE_ITEM, wrapper -> {
-            final int hand = wrapper.passthrough(Types.VAR_INT);
-            storables(wrapper).setUsingOffHand(hand == OFF_HAND);
+        protocol.registerClientbound(ClientboundPackets26_3.ROTATE_HEAD, wrapper -> {
+            final int entityId = wrapper.passthrough(Types.VAR_INT);
+            final byte headYaw = wrapper.passthrough(Types.BYTE);
+            storeHeadYaw(wrapper, entityId, headYaw);
         });
 
-        protocol.registerServerbound(ServerboundPackets26_3.PLAYER_ACTION, wrapper -> {
-            final int action = wrapper.read(Types.VAR_INT);
-            if (action != CANCEL_USE_ITEM_ACTION) {
-                wrapper.write(Types.VAR_INT, action > CANCEL_USE_ITEM_ACTION ? action - 1 : action);
-                return;
+        protocol.registerClientbound(ClientboundPackets26_3.DEBUG_ENTITY_VALUE, wrapper -> {
+            wrapper.passthrough(Types.VAR_INT); // Entity id
+            final int subscriptionId = wrapper.passthrough(Types.VAR_INT);
+            final boolean hasValue = wrapper.passthrough(Types.BOOLEAN);
+            if (hasValue && subscriptionId == ENTITY_PATHS_SUBSCRIPTION_ID) {
+                wrapper.passthroughAll(); // Path and max node distance
+                wrapper.write(Types.VAR_INT, 0); // Stuck countdown
             }
-
-            // Sent when pausing the game. Releasing the item would fire bows and throw tridents, but older servers
-            // also stop using an item in the main hand when the selected slot changes, so select another one and back
-            final ProtocolStorables26_4 storables = storables(wrapper);
-            if (storables.usingOffHand()) {
-                // Nothing stops the use of an item in the off hand without side effects, it goes on until released
-                wrapper.cancel();
-                return;
-            }
-
-            final int slot = storables.selectedSlot();
-            final PacketWrapper selectOther = wrapper.create(ServerboundPackets26_3.SET_CARRIED_ITEM);
-            selectOther.write(Types.SHORT, (short) ((slot + 1) % HOTBAR_SLOTS));
-            selectOther.sendToServer(Protocol26_3To26_4.class);
-
-            wrapper.clearPacket();
-            wrapper.setPacketType(ServerboundPackets26_3.SET_CARRIED_ITEM);
-            wrapper.write(Types.SHORT, (short) slot);
         });
     }
 
-    private ProtocolStorables26_4 storables(final PacketWrapper wrapper) {
-        return wrapper.user().storables(protocol);
-    }
+    private void storeHeadYaw(final PacketWrapper wrapper, final int entityId, final byte headYaw) {
+        final TrackedEntity entity = tracker(wrapper.user()).entity(entityId);
+        if (entity == null) {
+            return;
+        }
 
-    private void handleSpawnInfo(final PacketWrapper wrapper) {
-        final int dimensionId = wrapper.passthrough(Types.VAR_INT);
-        final String world = wrapper.passthrough(Types.STRING);
-        trackWorldDataByKey1_20_5(wrapper.user(), dimensionId, world);
-
-        // The client no longer resolves block biomes itself, which is what the hashed seed was for
-        final long seed = wrapper.read(Types.LONG);
-        final ProtocolStorables26_4 storables = wrapper.user().storables(protocol);
-        storables.setBiomeZoomSeed(seed);
-        storables.clearBiomeCells();
-
-        final int gamemode = wrapper.passthrough(Types.VAR_INT);
-        tracker(wrapper.user()).setInstaBuild(gamemode == GameMode.CREATIVE.id());
-
-        wrapper.passthrough(Types.OPTIONAL_VAR_INT); // Previous gamemode
-        wrapper.read(Types.BOOLEAN); // Debug world
-    }
-
-    private void handleSteppedMovement(final PacketWrapper wrapper) {
-        wrapper.passthrough(Types.VAR_INT); // Entity ID
-        final int properties = wrapper.passthrough(Types.VAR_INT);
-        final int steps = properties >> 1;
-        if (steps > 0) {
-            wrapper.write(Types.BOOLEAN, false); // Start immediately; steps were always queued behind the running ones
+        final HeadYawStorage headYawStorage = entity.get(HeadYawStorage.class);
+        if (headYawStorage != null) {
+            headYawStorage.setHeadYaw(headYaw);
+        } else {
+            entity.put(new HeadYawStorage(headYaw));
         }
     }
 
-    private void storeHeadRotation(final UserConnection connection, final int entityId, final byte yHeadRot) {
-        final TrackedEntity entity = tracker(connection).entity(entityId);
-        if (entity != null) {
-            entity.put(new EntityHeadRotation(yHeadRot * 360F / 256F));
+    private void storeBiomeZoomSeed(final PacketWrapper wrapper) {
+        final long seed = wrapper.read(Types.LONG);
+        final ProtocolStorables26_4 storables = wrapper.user().storables(protocol);
+        storables.setBiomeZoomSeed(seed);
+    }
+
+    private void handleVecDelta(final PacketWrapper wrapper) {
+        wrapper.passthrough(Types.VAR_INT); // Entity ID
+
+        final int flags = wrapper.passthrough(Types.VAR_INT);
+        if ((flags >> 1) != 0) {
+            wrapper.write(Types.BOOLEAN, false); // Start immediately
         }
     }
 
@@ -188,7 +168,6 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
     protected void registerRewrites() {
         final EntityDataTypes26_3 entityDataTypes = protocol.mappedTypes().entityDataTypes();
         dataTypeMapper().register();
-
         registerEntityDataTypeHandler(
             entityDataTypes.itemType,
             entityDataTypes.blockStateType,
@@ -199,12 +178,7 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
             entityDataTypes.optionalComponentType
         );
 
-        // Zombies have a new field, moving the data of the only zombie with its own fields behind it
-        filter().type(EntityTypes26_4.ZOMBIE_VILLAGER).handler((event, data) -> {
-            if (data.id() >= ZOMBIE_FROSTBITE_CONVERSION_INDEX) {
-                data.setId(data.id() + 1);
-            }
-        });
+        filter().type(EntityTypes26_4.ZOMBIE).addIndex(19); // Frotsbite conversion
     }
 
     @Override

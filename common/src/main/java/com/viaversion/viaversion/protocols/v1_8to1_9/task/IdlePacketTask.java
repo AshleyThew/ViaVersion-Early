@@ -42,7 +42,7 @@ public final class IdlePacketTask implements Runnable {
             }
 
             final long nextIdleUpdate = tracker.getNextIdlePacket();
-            if (nextIdleUpdate <= System.currentTimeMillis() && tracker.countMovement()) {
+            if (nextIdleUpdate <= System.currentTimeMillis()) {
                 Via.getManager().getProviders().get(MovementTransmitterProvider.class).sendPlayer(connection);
             }
         }

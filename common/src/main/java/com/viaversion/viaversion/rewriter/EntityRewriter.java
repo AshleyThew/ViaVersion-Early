@@ -523,14 +523,6 @@ public abstract class EntityRewriter<C extends ClientboundPacketType, T extends 
         });
     }
 
-    public void registerRespawn1_19(final C packetType) {
-        protocol.registerClientbound(packetType, wrapper -> {
-            final String dimensionKey = wrapper.passthrough(Types.STRING);
-            final String world = wrapper.passthrough(Types.STRING);
-            trackWorldDataByKey(wrapper.user(), dimensionKey, world); // Tracks world height and name for chunk data and entity (un)tracking
-        });
-    }
-
     public void registerLogin26_4(C packetType) {
         protocol.registerClientbound(packetType, wrapper -> {
             final int entityId = wrapper.passthrough(Types.INT);
@@ -542,23 +534,24 @@ public abstract class EntityRewriter<C extends ClientboundPacketType, T extends 
             wrapper.passthrough(Types.BOOLEAN); // Reduced debug info
             wrapper.passthrough(Types.BOOLEAN); // Show death screen
             wrapper.passthrough(Types.BOOLEAN); // Limited crafting
-            handleSpawnInfo26_4(wrapper);
+
+            final int dimensionId = wrapper.passthrough(Types.VAR_INT);
+            final String world = wrapper.passthrough(Types.STRING);
+            trackWorldDataByKey1_20_5(wrapper.user(), dimensionId, world);
+
+            final int gamemode = wrapper.passthrough(Types.VAR_INT);
+            tracker(wrapper.user()).setInstaBuild(gamemode == GameMode.CREATIVE.id());
+
             trackPlayer(wrapper.user(), entityId);
         });
     }
 
-    public void registerRespawn26_4(C packetType) {
-        protocol.registerClientbound(packetType, this::handleSpawnInfo26_4);
-    }
-
-    private void handleSpawnInfo26_4(final PacketWrapper wrapper) {
-        final int dimensionId = wrapper.passthrough(Types.VAR_INT);
-        final String world = wrapper.passthrough(Types.STRING);
-        trackWorldDataByKey1_20_5(wrapper.user(), dimensionId, world); // Tracks world height and name for chunk data and entity (un)tracking
-
-        // No longer has the hashed seed
-        final int gamemode = wrapper.passthrough(Types.VAR_INT);
-        tracker(wrapper.user()).setInstaBuild(gamemode == GameMode.CREATIVE.id());
+    public void registerRespawn1_19(final C packetType) {
+        protocol.registerClientbound(packetType, wrapper -> {
+            final String dimensionKey = wrapper.passthrough(Types.STRING);
+            final String world = wrapper.passthrough(Types.STRING);
+            trackWorldDataByKey(wrapper.user(), dimensionKey, world); // Tracks world height and name for chunk data and entity (un)tracking
+        });
     }
 
     public void registerRespawn1_20_5(C packetType) {
@@ -581,11 +574,41 @@ public abstract class EntityRewriter<C extends ClientboundPacketType, T extends 
         });
     }
 
+    public void registerRespawn26_4(C packetType) {
+        protocol.registerClientbound(packetType, wrapper -> {
+            final int dimensionId = wrapper.passthrough(Types.VAR_INT);
+            final String world = wrapper.passthrough(Types.STRING);
+            trackWorldDataByKey1_20_5(wrapper.user(), dimensionId, world); // Tracks world height and name for chunk data and entity (un)tracking
+
+            final int gamemode = wrapper.passthrough(Types.VAR_INT);
+            tracker(wrapper.user()).setInstaBuild(gamemode == GameMode.CREATIVE.id());
+        });
+    }
+
     // Track the insta payer build ability
     public void registerPlayerAbilities(C packetType) {
         protocol.registerClientbound(packetType, wrapper -> {
             final byte flags = wrapper.passthrough(Types.BYTE);
             tracker(wrapper.user()).setInstaBuild((flags & 1 << 3) != 0);
+        });
+    }
+
+    public void registerMobEffect(C packetType) {
+        if (protocol.getMappingData() == null || Mappings.isIntIdIdentity(protocol.getMappingData().getMobEffectMappings())) {
+            return;
+        }
+
+        final Mappings mappings = protocol.getMappingData().getMobEffectMappings();
+        protocol.registerClientbound(packetType, wrapper -> {
+            wrapper.passthrough(Types.VAR_INT); // Entity ID
+
+            final int mappedId = mappings.getNewId(wrapper.read(Types.VAR_INT));
+            if (mappedId == -1) {
+                wrapper.cancel();
+                return;
+            }
+
+            wrapper.write(Types.VAR_INT, mappedId);
         });
     }
 

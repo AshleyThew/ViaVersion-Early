@@ -17,53 +17,21 @@
  */
 package com.viaversion.viaversion.protocols.v26_3to26_4.storage;
 
-import com.viaversion.viaversion.api.minecraft.chunks.DataPalette;
 import com.viaversion.viaversion.connection.ProtocolStorablesBase;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
-import it.unimi.dsi.fastutil.longs.LongSet;
+import com.viaversion.viaversion.protocols.v26_3to26_4.crypto.SessionKeys26_4;
+import java.security.KeyPair;
+import java.security.PublicKey;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 public final class ProtocolStorables26_4 extends ProtocolStorablesBase {
 
-    private final Long2ObjectMap<DataPalette[]> biomeCells = new Long2ObjectOpenHashMap<>();
-    private final LongSet pendingBiomeChunks = new LongLinkedOpenHashSet();
+    private String username;
+    private KeyExchange keyExchange;
+    private SessionKeys26_4 sessionKeys;
+    private byte[] pendingEncryptedSecretKey;
+    private byte[] pendingEncryptedChallenge;
     private long biomeZoomSeed;
-    private int selectedSlot;
-    private boolean usingOffHand;
 
-    /**
-     * Returns the hotbar slot the player has selected, as last set by either side.
-     *
-     * @return selected hotbar slot
-     */
-    public int selectedSlot() {
-        return selectedSlot;
-    }
-
-    public void setSelectedSlot(final int selectedSlot) {
-        this.selectedSlot = selectedSlot;
-    }
-
-    /**
-     * Returns whether the item the player last started using is in the off hand.
-     *
-     * @return whether the last used item is in the off hand
-     */
-    public boolean usingOffHand() {
-        return usingOffHand;
-    }
-
-    public void setUsingOffHand(final boolean usingOffHand) {
-        this.usingOffHand = usingOffHand;
-    }
-
-    /**
-     * Returns the hashed world seed of the current level, used to resolve the biome of a block from the 4x4x4 biome cells.
-     *
-     * @return hashed seed of the current level
-     */
     public long biomeZoomSeed() {
         return biomeZoomSeed;
     }
@@ -72,67 +40,61 @@ public final class ProtocolStorables26_4 extends ProtocolStorablesBase {
         this.biomeZoomSeed = biomeZoomSeed;
     }
 
-    /**
-     * Returns the 4x4x4 biome cells the server sent for a loaded chunk, by section from the lowest one up.
-     * Needed to resolve the biomes of the blocks along the border of its neighbours.
-     *
-     * @param chunkX chunk x
-     * @param chunkZ chunk z
-     * @return biome cell palettes, or null if the chunk is not loaded
-     */
-    public DataPalette @Nullable [] biomeCells(final int chunkX, final int chunkZ) {
-        return biomeCells.get(chunkKey(chunkX, chunkZ));
+    public @Nullable String username() {
+        return username;
     }
 
-    public void setBiomeCells(final int chunkX, final int chunkZ, final DataPalette[] cells) {
-        biomeCells.put(chunkKey(chunkX, chunkZ), cells);
+    public void setUsername(final String username) {
+        this.username = username;
     }
 
-    public void removeBiomeCells(final int chunkX, final int chunkZ) {
-        biomeCells.remove(chunkKey(chunkX, chunkZ));
+    public @Nullable KeyExchange keyExchange() {
+        return keyExchange;
     }
 
-    public void clearBiomeCells() {
-        biomeCells.clear();
+    public void setKeyExchange(final KeyExchange keyExchange) {
+        this.keyExchange = keyExchange;
     }
 
-    /**
-     * Marks the block biomes of a loaded chunk to be sent again, once for any number of changes until they are.
-     *
-     * @param chunkX chunk x
-     * @param chunkZ chunk z
-     * @return whether no other chunk was waiting, so sending them has to be scheduled
-     */
-    public boolean addPendingBiomeChunk(final int chunkX, final int chunkZ) {
-        final boolean first = pendingBiomeChunks.isEmpty();
-        pendingBiomeChunks.add(chunkKey(chunkX, chunkZ));
-        return first;
+    public @Nullable SessionKeys26_4 sessionKeys() {
+        return sessionKeys;
     }
 
-    /**
-     * Removes a chunk from the ones waiting for their block biomes to be sent again, as they are being sent already.
-     *
-     * @param chunkX chunk x
-     * @param chunkZ chunk z
-     */
-    public void removePendingBiomeChunk(final int chunkX, final int chunkZ) {
-        if (!pendingBiomeChunks.isEmpty()) {
-            pendingBiomeChunks.remove(chunkKey(chunkX, chunkZ));
-        }
+    public void setPendingEncryptionKey(final SessionKeys26_4 sessionKeys, final byte[] encryptedSecretKey, final byte[] encryptedChallenge) {
+        this.sessionKeys = sessionKeys;
+        this.pendingEncryptedSecretKey = encryptedSecretKey;
+        this.pendingEncryptedChallenge = encryptedChallenge;
+    }
+
+    public boolean hasPendingEncryptionKey() {
+        return pendingEncryptedSecretKey != null;
+    }
+
+    public byte @Nullable [] pendingEncryptedSecretKey() {
+        return pendingEncryptedSecretKey;
+    }
+
+    public byte @Nullable [] pendingEncryptedChallenge() {
+        return pendingEncryptedChallenge;
+    }
+
+    public void clearPendingEncryptionKey() {
+        this.keyExchange = null;
+        this.sessionKeys = null;
+        this.pendingEncryptedSecretKey = null;
+        this.pendingEncryptedChallenge = null;
     }
 
     /**
-     * Returns and forgets the chunks waiting for their block biomes to be sent again.
+     * Key exchange done with the client.
      *
-     * @return chunk keys, x in the lower and z in the upper 32 bits
+     * @param keyPair            own key pair sent to the client
+     * @param salt               salt sent to the client
+     * @param shouldAuthenticate whether authentication was requested
+     * @param serverId           server id of the server's request
+     * @param serverKey          public key of the server's request
+     * @param challenge          challenge of the server's request
      */
-    public long[] takePendingBiomeChunks() {
-        final long[] chunks = pendingBiomeChunks.toLongArray();
-        pendingBiomeChunks.clear();
-        return chunks;
-    }
-
-    private static long chunkKey(final int chunkX, final int chunkZ) {
-        return (long) chunkX & 0xFFFFFFFFL | ((long) chunkZ & 0xFFFFFFFFL) << 32;
+    public record KeyExchange(KeyPair keyPair, long salt, boolean shouldAuthenticate, String serverId, PublicKey serverKey, byte[] challenge) {
     }
 }

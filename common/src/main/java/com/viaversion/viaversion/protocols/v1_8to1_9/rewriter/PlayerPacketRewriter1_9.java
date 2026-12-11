@@ -198,7 +198,6 @@ public class PlayerPacketRewriter1_9 {
                     EntityTracker1_9 tracker = wrapper.user().getEntityTracker(protocol);
                     tracker.addEntity(entityId, EntityTypes1_9.EntityType.PLAYER);
                     tracker.setClientEntityId(entityId);
-                    wrapper.user().get(MovementTracker.class).setDead(false);
                 });
                 map(Types.UNSIGNED_BYTE); // 1 - Player Gamemode
                 map(Types.BYTE); // 2 - Player Dimension
@@ -300,8 +299,6 @@ public class PlayerPacketRewriter1_9 {
                 map(Types.STRING); // 3 - Level Type
 
                 handler(wrapper -> {
-                    wrapper.user().get(MovementTracker.class).setDead(false);
-
                     CommandBlockProvider provider = Via.getManager().getProviders().get(CommandBlockProvider.class);
                     // Fake permissions to get Commandblocks working
                     provider.sendPermission(wrapper.user());
@@ -322,11 +319,6 @@ public class PlayerPacketRewriter1_9 {
                     }
                 });
             }
-        });
-
-        protocol.registerClientbound(ClientboundPackets1_8.SET_HEALTH, wrapper -> {
-            final float health = wrapper.passthrough(Types.FLOAT);
-            wrapper.user().get(MovementTracker.class).setDead(health <= 0);
         });
 
         protocol.registerClientbound(ClientboundPackets1_8.GAME_EVENT, new PacketHandlers() {
@@ -466,11 +458,6 @@ public class PlayerPacketRewriter1_9 {
 
         final PacketHandler onGroundHandler = wrapper -> {
             final MovementTracker tracker = wrapper.user().get(MovementTracker.class);
-            if (!tracker.countMovement()) {
-                // 1.8 clients stop sending movement after the death animation, and the server would answer each packet with a position correction
-                wrapper.cancel();
-                return;
-            }
             tracker.incrementIdlePacket();
             tracker.setGround(wrapper.get(Types.BOOLEAN, 0));
             tracker.markMovementReceived();

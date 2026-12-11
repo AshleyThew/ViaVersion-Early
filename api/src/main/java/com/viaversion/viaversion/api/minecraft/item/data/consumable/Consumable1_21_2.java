@@ -37,50 +37,33 @@ import com.viaversion.viaversion.util.Rewritable;
 import io.netty.buffer.ByteBuf;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
-/**
- * @param sound consume sound, only nullable in 26.4+
- */
 public record Consumable1_21_2(float consumeSeconds, int animationType, @Nullable Holder<SoundEvent> sound,
                                boolean hasConsumeParticles,
                                ConsumeEffect<?>[] consumeEffects) implements Copyable, Rewritable {
 
-    public static final Type<Consumable1_21_2> TYPE1_21_2 = new ConsumableType(ConsumeEffect.ARRAY_TYPE1_21_2, EnumTypes.ITEM_USE_ANIMATION);
-    public static final Type<Consumable1_21_2> TYPE1_21_5 = new ConsumableType(ConsumeEffect.ARRAY_TYPE1_21_2, EnumTypes.ITEM_USE_ANIMATION1_21_5);
-    public static final Type<Consumable1_21_2> TYPE26_3 = new ConsumableType(ConsumeEffect.ARRAY_TYPE26_3, EnumTypes.ITEM_USE_ANIMATION);
-    public static final Type<Consumable1_21_2> TYPE26_4 = new ConsumableType(ConsumeEffect.ARRAY_TYPE26_3, EnumTypes.ITEM_USE_ANIMATION) {
-        @Override
-        protected @Nullable Holder<SoundEvent> readSound(final ByteBuf buffer) {
-            return Types.OPTIONAL_SOUND_EVENT.read(buffer);
-        }
+    public static final Type<Consumable1_21_2> TYPE1_21_2 = new ConsumableType(ConsumeEffect.ARRAY_TYPE1_21_2, EnumTypes.ITEM_USE_ANIMATION, false);
+    public static final Type<Consumable1_21_2> TYPE1_21_5 = new ConsumableType(ConsumeEffect.ARRAY_TYPE1_21_2, EnumTypes.ITEM_USE_ANIMATION1_21_5, false);
+    public static final Type<Consumable1_21_2> TYPE26_3 = new ConsumableType(ConsumeEffect.ARRAY_TYPE26_3, EnumTypes.ITEM_USE_ANIMATION, false);
+    public static final Type<Consumable1_21_2> TYPE26_4 = new ConsumableType(ConsumeEffect.ARRAY_TYPE26_3, EnumTypes.ITEM_USE_ANIMATION, true);
 
-        @Override
-        protected void writeSound(final ByteBuf buffer, final @Nullable Holder<SoundEvent> sound) {
-            Types.OPTIONAL_SOUND_EVENT.write(buffer, sound);
-        }
-
-        @Override
-        protected void writeSound(final Ops.MapSerializer map, final Ops ops, final @Nullable Holder<SoundEvent> sound) {
-            // No default value anymore, an absent sound means no sound
-            map.writeOptional("sound", Types.SOUND_EVENT, sound);
-        }
-    };
-
-    private static class ConsumableType extends Type<Consumable1_21_2> {
+    private static final class ConsumableType extends Type<Consumable1_21_2> {
 
         private final Type<ConsumeEffect<?>[]> consumeEffectType;
         private final EnumType animationType;
+        private final boolean optionalSound;
 
-        private ConsumableType(final Type<ConsumeEffect<?>[]> consumeEffectType, final EnumType animationType) {
+        private ConsumableType(final Type<ConsumeEffect<?>[]> consumeEffectType, final EnumType animationType, final boolean optionalSound) {
             super(Consumable1_21_2.class);
             this.consumeEffectType = consumeEffectType;
             this.animationType = animationType;
+            this.optionalSound = optionalSound;
         }
 
         @Override
         public Consumable1_21_2 read(final ByteBuf buffer) {
             final float consumeSeconds = buffer.readFloat();
             final int animationType = Types.VAR_INT.readPrimitive(buffer);
-            final Holder<SoundEvent> sound = readSound(buffer);
+            final Holder<SoundEvent> sound = optionalSound ? Types.OPTIONAL_SOUND_EVENT.read(buffer) : Types.SOUND_EVENT.read(buffer);
             final boolean hasConsumeParticles = buffer.readBoolean();
             final ConsumeEffect<?>[] consumeEffects = consumeEffectType.read(buffer);
             return new Consumable1_21_2(consumeSeconds, animationType, sound, hasConsumeParticles, consumeEffects);
@@ -90,33 +73,24 @@ public record Consumable1_21_2(float consumeSeconds, int animationType, @Nullabl
         public void write(final ByteBuf buffer, final Consumable1_21_2 value) {
             buffer.writeFloat(value.consumeSeconds);
             Types.VAR_INT.writePrimitive(buffer, value.animationType);
-            writeSound(buffer, value.sound);
+            if (optionalSound) {
+                Types.OPTIONAL_SOUND_EVENT.write(buffer, value.sound);
+            } else {
+                Types.SOUND_EVENT.write(buffer, value.sound);
+            }
             buffer.writeBoolean(value.hasConsumeParticles);
             consumeEffectType.write(buffer, value.consumeEffects);
         }
 
         @Override
         public void write(final Ops ops, final Consumable1_21_2 value) {
-            ops.writeMap(map -> {
-                map.writeOptional("consume_seconds", Types.FLOAT, value.consumeSeconds, 1.6F)
-                    .writeOptional("animation", animationType, value.animationType, 1);
-                writeSound(map, ops, value.sound);
-                map.writeOptional("has_consume_particles", Types.BOOLEAN, value.hasConsumeParticles, true)
-                    .writeOptional("on_consume_effects", consumeEffectType, value.consumeEffects, new ConsumeEffect<?>[0]);
-            });
-        }
-
-        protected @Nullable Holder<SoundEvent> readSound(final ByteBuf buffer) {
-            return Types.SOUND_EVENT.read(buffer);
-        }
-
-        protected void writeSound(final ByteBuf buffer, final @Nullable Holder<SoundEvent> sound) {
-            Types.SOUND_EVENT.write(buffer, sound);
-        }
-
-        protected void writeSound(final Ops.MapSerializer map, final Ops ops, final @Nullable Holder<SoundEvent> sound) {
-            final Holder<SoundEvent> defaultSound = Holder.of(ops.context().registryAccess().id(MappingData.MappingType.SOUND, "entity.generic.eat"));
-            map.writeOptional("sound", Types.SOUND_EVENT, sound, defaultSound);
+            final Holder<SoundEvent> defaultSound = optionalSound ? null : Holder.of(ops.context().registryAccess().id(MappingData.MappingType.SOUND, "entity.generic.eat"));
+            ops.writeMap(map -> map
+                .writeOptional("consume_seconds", Types.FLOAT, value.consumeSeconds, 1.6F)
+                .writeOptional("animation", animationType, value.animationType, 1)
+                .writeOptional("sound", Types.SOUND_EVENT, value.sound, defaultSound)
+                .writeOptional("has_consume_particles", Types.BOOLEAN, value.hasConsumeParticles, true)
+                .writeOptional("on_consume_effects", consumeEffectType, value.consumeEffects, new ConsumeEffect<?>[0]));
         }
     }
 

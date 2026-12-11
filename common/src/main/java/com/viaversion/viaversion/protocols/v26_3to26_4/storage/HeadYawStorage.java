@@ -19,8 +19,19 @@ package com.viaversion.viaversion.protocols.v26_3to26_4.storage;
 
 import com.viaversion.viaversion.api.connection.StorableObject;
 
-/**
- * The head rotation the server last sent for an entity, in degrees.
- */
-public record EntityHeadRotation(float yHeadRot) implements StorableObject {
+public final class HeadYawStorage implements StorableObject {
+
+    private byte headYaw;
+
+    public HeadYawStorage(final byte headYaw) {
+        this.headYaw = headYaw;
+    }
+
+    public byte headYaw() {
+        return headYaw;
+    }
+
+    public void setHeadYaw(final byte headYaw) {
+        this.headYaw = headYaw;
+    }
 }

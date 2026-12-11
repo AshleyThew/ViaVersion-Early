@@ -18,9 +18,13 @@
 package com.viaversion.viaversion.protocols.v26_3to26_4;
 
 import com.viaversion.nbt.tag.CompoundTag;
-import com.viaversion.nbt.tag.Tag;
+import com.viaversion.viaversion.api.Via;
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.data.MappingData;
+import com.viaversion.viaversion.api.data.entity.EntityTracker;
+import com.viaversion.viaversion.api.minecraft.Holder;
+import com.viaversion.viaversion.api.minecraft.SoundEvent;
+import com.viaversion.viaversion.api.minecraft.Vector3d;
 import com.viaversion.viaversion.api.minecraft.data.StructuredDataKey;
 import com.viaversion.viaversion.api.minecraft.data.version.StructuredDataKeys26_3;
 import com.viaversion.viaversion.api.minecraft.entities.EntityTypes26_4;
@@ -33,12 +37,14 @@ import com.viaversion.viaversion.api.protocol.packet.provider.PacketTypesProvide
 import com.viaversion.viaversion.api.protocol.packet.provider.SimplePacketTypesProvider;
 import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.api.type.types.misc.ParticleType;
-import com.viaversion.viaversion.api.type.types.version.Types26_1;
+import com.viaversion.viaversion.api.type.types.version.Types1_20_5;
 import com.viaversion.viaversion.api.type.types.version.VersionedTypes;
 import com.viaversion.viaversion.connection.ProtocolStorablesBase;
 import com.viaversion.viaversion.protocols.base.ClientboundLoginPackets;
-import com.viaversion.viaversion.protocols.base.ServerboundLoginPackets;
 import com.viaversion.viaversion.protocols.base.ServerboundHandshakePackets;
+import com.viaversion.viaversion.protocols.base.ServerboundLoginPackets;
+import com.viaversion.viaversion.protocols.v1_19_3to1_19_4.rewriter.CommandRewriter1_19_4;
+import com.viaversion.viaversion.protocols.v1_21_11to26_1.Protocol1_21_11To26_1;
 import com.viaversion.viaversion.protocols.v1_21_7to1_21_9.packet.ServerboundConfigurationPackets1_21_9;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundConfigurationPackets26_3;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
@@ -46,54 +52,56 @@ import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ServerboundPacket26_3;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ServerboundPackets26_3;
 import com.viaversion.viaversion.protocols.v26_2to26_3.rewriter.RecipeDisplayRewriter26_3;
+import com.viaversion.viaversion.protocols.v26_3to26_4.crypto.ConnectionCiphers;
+import com.viaversion.viaversion.protocols.v26_3to26_4.crypto.LegacyEncryption;
+import com.viaversion.viaversion.protocols.v26_3to26_4.crypto.SessionKeys26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.data.MappingData26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundConfigurationPackets26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPacket26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPackets26_4;
-import com.viaversion.viaversion.protocols.v26_3to26_4.provider.LoginAuthenticationProvider;
+import com.viaversion.viaversion.protocols.v26_3to26_4.provider.LegacyKeyExchangeProvider;
+import com.viaversion.viaversion.protocols.v26_3to26_4.provider.SessionAuthenticationProvider;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.BlockItemPacketRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.BlockPacketRewriter26_4;
-import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.CommandRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.ComponentRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.EntityPacketRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.ParticleRewriter26_4;
-import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.RegistryDataRewriter26_4;
-import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.TagRewriter26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.storage.CompressionOptionsHandler;
 import com.viaversion.viaversion.protocols.v26_3to26_4.storage.ProtocolStorables26_4;
-import com.viaversion.viaversion.rewriter.BlockRewriter;
 import com.viaversion.viaversion.rewriter.ParticleRewriter;
 import com.viaversion.viaversion.rewriter.RecipeDisplayRewriter;
 import com.viaversion.viaversion.rewriter.RegistryDataRewriter;
+import com.viaversion.viaversion.rewriter.SoundRewriter;
 import com.viaversion.viaversion.rewriter.TagRewriter;
 import com.viaversion.viaversion.rewriter.text.NBTComponentRewriter;
+import com.viaversion.viaversion.util.ComponentUtil;
 import com.viaversion.viaversion.util.Key;
-import java.util.Map;
+import com.viaversion.viaversion.util.TagUtil;
+import io.netty.channel.ChannelPipeline;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.security.MessageDigest;
+import java.security.PublicKey;
+import java.util.Objects;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKey;
 
 import static com.viaversion.viaversion.util.ProtocolUtil.packetTypeMap;
 
 public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket26_3, ClientboundPacket26_4, ServerboundPacket26_3, ServerboundPacket26_3> {
 
     public static final MappingData26_4 MAPPINGS = new MappingData26_4();
-    // The login packets that are new or replaced another one in 26.4
-    private static final int LOGIN_KEY_ID = 1;
-    static final int LOGIN_APPLY_OPTIONS_ID = 6;
-    private static final int LOGIN_OPTIONS_APPLIED_ID = 5;
-    private static final byte COMPRESSION_OPTION = 0x02;
-    private static final String MOD_LIST_CHANNEL = "mod_list";
-    private static final int ENTITY_PATHS_DEBUG_SUBSCRIPTION = 5;
-    private static final int POIS_DEBUG_SUBSCRIPTION = 8;
-    private static final int MAX_HOST_LENGTH = 255;
-    private static final int TEST_INSTANCE_POI_TYPE = 19;
-    private static final int LIGHTNING_ROD_POI_TYPE = 20;
-    private static final String SKY_OCCLUDER_ATTRIBUTE = "minecraft:visual/has_sky_occluder";
+    private static final byte ENCRYPTION_OPTION = 1;
+    private static final byte COMPRESSION_OPTION = 2;
     private final EntityPacketRewriter26_4 entityRewriter = new EntityPacketRewriter26_4(this);
     private final BlockItemPacketRewriter26_4 itemRewriter = new BlockItemPacketRewriter26_4(this);
     private final BlockPacketRewriter26_4 blockRewriter = new BlockPacketRewriter26_4(this);
     private final ParticleRewriter<ClientboundPacket26_3> particleRewriter = new ParticleRewriter26_4(this);
-    private final TagRewriter<ClientboundPacket26_3> tagRewriter = new TagRewriter26_4(this);
+    private final TagRewriter<ClientboundPacket26_3> tagRewriter = new TagRewriter<>(this);
     private final NBTComponentRewriter<ClientboundPacket26_3> componentRewriter = new ComponentRewriter26_4(this);
     private final RecipeDisplayRewriter<ClientboundPacket26_3> recipeRewriter = new RecipeDisplayRewriter26_3<>(this);
-    private final RegistryDataRewriter registryDataRewriter = new RegistryDataRewriter26_4(this);
+    private final RegistryDataRewriter registryDataRewriter = new RegistryDataRewriter(this);
+    private final SoundRewriter<ClientboundPacket26_3> soundRewriter = new SoundRewriter<>(this);
 
     public Protocol26_3To26_4() {
         super(ClientboundPacket26_3.class, ClientboundPacket26_4.class, ServerboundPacket26_3.class, ServerboundPacket26_3.class);
@@ -103,12 +111,189 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     protected void registerPackets() {
         super.registerPackets();
 
-        registerLoginPackets();
+        registerClientbound(ClientboundPackets26_3.TRANSFER, this::handleTransfer);
+        registerClientbound(ClientboundConfigurationPackets26_3.TRANSFER, this::handleTransfer);
 
-        // The sky of the overworld is told apart by an attribute now
+        blockRewriter.registerChunksBiomes(ClientboundPackets26_3.CHUNKS_BIOMES);
+
+        final CommandRewriter1_19_4<ClientboundPacket26_3> commandRewriter = new CommandRewriter1_19_4<>(this) {
+            @Override
+            public void handleArgument(final PacketWrapper wrapper, final String argumentType) {
+                switch (argumentType) {
+                    case "minecraft:time" -> {
+                        wrapper.write(Types.BYTE, (byte) 0x01); // Flags with minimum set
+                        wrapper.passthrough(Types.INT); // Minimum
+                    }
+                    case "minecraft:vec2", "minecraft:vec3" -> wrapper.write(Types.BOOLEAN, true); // Auto center
+                    case "minecraft:loot_table", "minecraft:loot_predicate", "minecraft:loot_modifier", "minecraft:context_float_provider",
+                         "minecraft:context_int_provider", "minecraft:slot_source" -> wrapper.write(Types.VAR_INT, 1); // Generic context
+                    case "brigadier:string" -> {
+                        // String type already read in handleArgumentType
+                    }
+                    default -> super.handleArgument(wrapper, argumentType);
+                }
+            }
+
+            @Override
+            protected String handleArgumentType(final PacketWrapper wrapper, final String argumentType) {
+                if (!argumentType.equals("brigadier:string")) {
+                    return super.handleArgumentType(wrapper, argumentType);
+                }
+
+                final int stringType = wrapper.read(Types.VAR_INT);
+                return switch (stringType) {
+                    case 0 -> "word";
+                    case 2 -> "greedy_string";
+                    default -> "quoted_string";
+                };
+            }
+
+            @Override
+            protected void handleSuggestionType(final PacketWrapper wrapper) {
+                // Now a registry entry
+                final String suggestionType = Key.stripMinecraftNamespace(wrapper.read(Types.STRING));
+                final int suggestionTypeId = switch (suggestionType) {
+                    case "available_sounds" -> 1;
+                    case "summonable_entities" -> 2;
+                    case "post_effects" -> 3;
+                    default -> 0; // ask server
+                };
+                wrapper.write(Types.VAR_INT, suggestionTypeId);
+            }
+
+            @Override
+            protected void writeQuotableStringArgument(final PacketWrapper wrapper) {
+                wrapper.write(Types.VAR_INT, mappedArgumentTypeId("quoted_string"));
+            }
+        };
+        replaceClientbound(ClientboundPackets26_3.COMMANDS, commandRewriter::handle1_19);
+
+        replaceClientbound(ClientboundPackets26_3.EXPLODE, wrapper -> {
+            wrapper.passthrough(Types.DOUBLE); // X
+            wrapper.passthrough(Types.DOUBLE); // Y
+            wrapper.passthrough(Types.DOUBLE); // Z
+            wrapper.passthrough(Types.FLOAT); // Power
+            wrapper.passthrough(Types.INT); // Block count
+
+            // Knockback is now sent separately
+            if (wrapper.read(Types.BOOLEAN)) {
+                final double knockbackX = wrapper.read(Types.DOUBLE);
+                final double knockbackY = wrapper.read(Types.DOUBLE);
+                final double knockbackZ = wrapper.read(Types.DOUBLE);
+                final EntityTracker tracker = entityRewriter.tracker(wrapper.user());
+                if (tracker.hasClientEntityId()) {
+                    final PacketWrapper addEntityMotion = wrapper.create(ClientboundPackets26_4.ADD_ENTITY_MOTION);
+                    addEntityMotion.write(Types.VAR_INT, tracker.clientEntityId());
+                    addEntityMotion.write(Types.LOW_PRECISION_VECTOR, new Vector3d(knockbackX, knockbackY, knockbackZ));
+                    addEntityMotion.send(Protocol26_3To26_4.class);
+                }
+            }
+
+            wrapper.write(Types.BOOLEAN, true); // Explosion particle is now optional
+            particleRewriter.passthroughParticle(wrapper);
+
+            // Explosion sound is now optional, set after reading the removed play sound boolean at the end
+            final Holder<SoundEvent> sound = wrapper.read(Types.SOUND_EVENT);
+            wrapper.write(Types.OPTIONAL_SOUND_EVENT, null);
+
+            final int blockParticles = wrapper.passthrough(Types.VAR_INT);
+            for (int i = 0; i < blockParticles; i++) {
+                particleRewriter.passthroughParticle(wrapper);
+                wrapper.passthrough(Types.FLOAT); // Scaling
+                wrapper.passthrough(Types.FLOAT); // Speed
+                wrapper.passthrough(Types.VAR_INT); // Weight
+            }
+
+            if (wrapper.read(Types.BOOLEAN)) {
+                wrapper.set(Types.OPTIONAL_SOUND_EVENT, 0, soundRewriter.rewriteOptionalSoundEvent(sound));
+            }
+        });
+
+        appendClientbound(ClientboundConfigurationPackets26_3.FINISH_CONFIGURATION, wrapper -> {
+            final PacketWrapper blockSoundSetsPacket = wrapper.create(ClientboundConfigurationPackets26_3.REGISTRY_DATA);
+            blockSoundSetsPacket.write(Types.STRING, "block_sound_set");
+            blockSoundSetsPacket.write(Types.REGISTRY_ENTRY_ARRAY, registryDataRewriter.entriesFromTag(MAPPINGS.blockSoundSetRegistry()));
+            blockSoundSetsPacket.send(Protocol26_3To26_4.class);
+
+            final PacketWrapper dispenseBehaviorsPacket = wrapper.create(ClientboundConfigurationPackets26_3.REGISTRY_DATA);
+            dispenseBehaviorsPacket.write(Types.STRING, "dispense_behavior");
+            dispenseBehaviorsPacket.write(Types.REGISTRY_ENTRY_ARRAY, registryDataRewriter.entriesFromTag(MAPPINGS.dispenseBehaviorRegistry()));
+            dispenseBehaviorsPacket.send(Protocol26_3To26_4.class);
+        });
+
+        // Client intention now allows additional query params, but those are backwards compatible.
+        // Strip down if needed to stay under the old 255 limit
+        registerServerbound(State.HANDSHAKE, ServerboundHandshakePackets.CLIENT_INTENTION, wrapper -> {
+            wrapper.passthrough(Types.VAR_INT); // Protocol version
+            final String host = wrapper.read(Types.STRING);
+            wrapper.write(Types.STRING, stripQueryParams(host));
+        });
+
+        registerClientbound(State.LOGIN, ClientboundLoginPackets.LOGIN_FINISHED, wrapper -> {
+            wrapper.passthrough(Types.UUID); // UUID
+            wrapper.passthrough(Types.STRING); // Name
+            wrapper.passthrough(Types.PROFILE_PROPERTY_ARRAY);
+            wrapper.passthrough(Types.UUID); // Session id
+
+            wrapper.write(Types.BYTE, (byte) 0); // Options to apply
+        });
+
+        // The key exchange changed considerably and can't be translated directly.
+        // Emulate it with the client in the new format and with the server in the old one, then redirect the server's session check to the hash the client joined with
+        registerServerbound(State.LOGIN, ServerboundLoginPackets.HELLO, wrapper -> {
+            final ProtocolStorables26_4 storables = wrapper.user().storables(Protocol26_3To26_4.this);
+            storables.setUsername(wrapper.passthrough(Types.STRING));
+        });
+        registerClientbound(State.LOGIN, ClientboundLoginPackets.KEY, this::handleEncryptionRequest);
+        registerServerbound(State.LOGIN, ServerboundLoginPackets.ENCRYPTION_KEY, this::handleEncryptionResponse);
+        registerServerbound(State.LOGIN, ServerboundLoginPackets.OPTIONS_APPLIED, wrapper -> {
+            wrapper.cancel();
+
+            final ProtocolStorables26_4 storables = wrapper.user().storables(Protocol26_3To26_4.this);
+            if (!storables.hasPendingEncryptionKey()) {
+                final ChannelPipeline pipeline = wrapper.user().getChannel().pipeline();
+                if (pipeline.get(CompressionOptionsHandler.NAME) instanceof final CompressionOptionsHandler handler) {
+                    handler.release(pipeline);
+                }
+                return;
+            }
+
+            // The client has enabled encryption, now send the key to the server
+            final SessionKeys26_4 sessionKeys = storables.sessionKeys();
+            final PacketWrapper key = wrapper.create(ServerboundLoginPackets.ENCRYPTION_KEY);
+            key.write(Types.BYTE_ARRAY_PRIMITIVE, storables.pendingEncryptedSecretKey());
+            key.write(Types.BYTE_ARRAY_PRIMITIVE, storables.pendingEncryptedChallenge());
+            storables.clearPendingEncryptionKey();
+            key.sendToServer(Protocol26_3To26_4.class);
+
+            // Swap the server's ciphers for the ones of the client's key exchange
+            try {
+                ConnectionCiphers.replace(wrapper.user().getChannel().pipeline(),
+                    sessionKeys.serverboundCipher(Cipher.DECRYPT_MODE), sessionKeys.clientboundCipher(Cipher.ENCRYPT_MODE));
+            } catch (final GeneralSecurityException e) {
+                throw new IllegalStateException("Failed to set up encryption", e);
+            }
+        });
+        registerClientbound(State.LOGIN, ClientboundLoginPackets.SETUP_COMPRESSION, wrapper -> {
+            if (!wrapper.user().isClientSide()) {
+                // Servers enable compression once this packet has been sent, hold that back until the client has acknowledged it
+                final int threshold = wrapper.passthrough(Types.VAR_INT);
+                final CompressionOptionsHandler handler = new CompressionOptionsHandler(COMPRESSION_OPTION, threshold);
+                wrapper.user().getChannel().pipeline().addBefore(Via.getManager().getInjector().getEncoderName(), CompressionOptionsHandler.NAME, handler);
+                return;
+            }
+
+            wrapper.send(Protocol26_3To26_4.class);
+            wrapper.cancel();
+
+            final PacketWrapper applyOptions = wrapper.create(ClientboundLoginPackets.APPLY_OPTIONS);
+            applyOptions.write(Types.BYTE, COMPRESSION_OPTION);
+            applyOptions.send(Protocol26_3To26_4.class);
+        });
+
+        registryDataRewriter.addEntries("jukebox_song", Protocol1_21_11To26_1.createJukeboxPlayableEntry("flurry"));
         registryDataRewriter.addHandler("dimension_type", (key, tag) -> {
-            final String skybox = tag.getString("skybox");
-            if (skybox != null && !Key.equals(skybox, "overworld")) {
+            if (!tag.getString("skybox", "overworld").equals("overworld")) {
                 return;
             }
 
@@ -117,141 +302,126 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
                 attributes = new CompoundTag();
                 tag.put("attributes", attributes);
             }
-            if (!attributes.contains(SKY_OCCLUDER_ATTRIBUTE)) {
-                attributes.putBoolean(SKY_OCCLUDER_ATTRIBUTE, true);
+            if (!TagUtil.containsNamespaced(attributes, "visual/has_sky_occluder")) {
+                // Add 26.3 default sky occluder
+                attributes.putBoolean("minecraft:visual/has_sky_occluder", true);
             }
         });
-
-        blockRewriter.registerBiomePackets();
-        blockRewriter.registerLevelEvent();
-        replaceClientbound(ClientboundPackets26_3.COMMANDS, new CommandRewriter26_4(this)::handle1_19);
-
-        // Transfers can carry properties now
-        registerClientbound(ClientboundPackets26_3.TRANSFER, this::handleTransfer);
-        registerClientbound(ClientboundConfigurationPackets26_3.TRANSFER, this::handleTransfer);
-
-        // The host can end with connection properties, which older servers would take as part of the host
-        registerServerbound(State.HANDSHAKE, ServerboundHandshakePackets.CLIENT_INTENTION, wrapper -> {
-            wrapper.passthrough(Types.VAR_INT); // Protocol version
-            wrapper.write(Types.STRING, stripHostProperties(wrapper.read(Types.STRING)));
-        });
-
-        // The path debug info has the ticks until the entity is considered stuck
-        registerClientbound(ClientboundPackets26_3.DEBUG_ENTITY_VALUE, wrapper -> {
-            wrapper.passthrough(Types.VAR_INT); // Entity id
-            final int subscription = wrapper.passthrough(Types.VAR_INT);
-            if (subscription == ENTITY_PATHS_DEBUG_SUBSCRIPTION && wrapper.passthrough(Types.BOOLEAN)) {
-                wrapper.passthroughAll();
-                wrapper.write(Types.VAR_INT, 0); // Stuck countdown
-            }
-        });
-
-        // Two point of interest types swapped places
-        registerClientbound(ClientboundPackets26_3.DEBUG_BLOCK_VALUE, wrapper -> {
-            wrapper.passthrough(Types.BLOCK_POSITION1_14);
-            final int subscription = wrapper.passthrough(Types.VAR_INT);
-            if (subscription == POIS_DEBUG_SUBSCRIPTION && wrapper.passthrough(Types.BOOLEAN)) {
-                wrapper.passthrough(Types.BLOCK_POSITION1_14);
-                wrapper.write(Types.VAR_INT, mappedPoiType(wrapper.read(Types.VAR_INT)));
-            }
-        });
-
-        // New payload older servers have no use for
-        registerServerbound(ServerboundPackets26_3.CUSTOM_PAYLOAD, this::handleCustomPayload);
-        registerServerbound(ServerboundConfigurationPackets1_21_9.CUSTOM_PAYLOAD, this::handleCustomPayload);
     }
 
-    private void registerLoginPackets() {
-        // The connection options are applied with their own packets now, either this or the finishing one
-        registerClientbound(State.LOGIN, ClientboundLoginPackets.LOGIN_FINISHED, wrapper -> {
-            if (OnlineModeLogin.rejectClientbound(wrapper)) {
+    private void handleEncryptionRequest(final PacketWrapper wrapper) {
+        final String serverId = wrapper.read(Types.STRING);
+        final byte[] publicKey = wrapper.read(Types.BYTE_ARRAY_PRIMITIVE);
+        final byte[] challenge = wrapper.read(Types.BYTE_ARRAY_PRIMITIVE);
+        final boolean shouldAuthenticate = wrapper.read(Types.BOOLEAN);
+
+        final UserConnection user = wrapper.user();
+        try {
+            final PublicKey serverKey = LegacyEncryption.decodePublicKey(publicKey);
+            if (user.isClientSide()) {
+                // The platform has to perform the old key exchange itself
+                wrapper.cancel();
+
+                final SecretKey secretKey = LegacyEncryption.createSecretKey();
+                final LegacyKeyExchangeProvider.LegacyKeyExchange keyExchange = new LegacyKeyExchangeProvider.LegacyKeyExchange(
+                    user, LegacyEncryption.serverHash(serverId, serverKey, secretKey), secretKey,
+                    LegacyEncryption.encrypt(serverKey, secretKey.getEncoded()), LegacyEncryption.encrypt(serverKey, challenge), shouldAuthenticate
+                );
+                Via.getManager().getProviders().get(LegacyKeyExchangeProvider.class).handleKeyExchange(user, keyExchange);
                 return;
             }
 
-            wrapper.passthrough(Types.UUID); // UUID
-            wrapper.passthrough(Types.STRING); // Name
-            wrapper.passthrough(Types.PROFILE_PROPERTY_ARRAY);
-            wrapper.passthrough(Types.UUID); // Session id
-            wrapper.write(Types.BYTE, (byte) 0); // Connection options to apply, already done where needed
-        });
-
-        // Older servers compress everything after this packet, clients only store the threshold until told to apply it
-        registerClientbound(State.LOGIN, ClientboundLoginPackets.LOGIN_COMPRESSION, wrapper -> {
-            if (OnlineModeLogin.rejectClientbound(wrapper)) {
+            if (shouldAuthenticate && !Via.getManager().getProviders().get(SessionAuthenticationProvider.class).isSupported()) {
+                wrapper.setPacketType(ClientboundLoginPackets.LOGIN_DISCONNECT);
+                wrapper.write(Types.COMPONENT, ComponentUtil.plainToJson("This server does not support online mode logins of 26.4+ clients"));
                 return;
             }
 
-            final int threshold = wrapper.passthrough(Types.VAR_INT);
-            if (threshold < 0) {
-                return;
-            }
+            final KeyPair keyPair = SessionKeys26_4.createKeyPair();
+            final long salt = SessionKeys26_4.createSalt();
+            final ProtocolStorables26_4 storables = user.storables(this);
+            storables.setKeyExchange(new ProtocolStorables26_4.KeyExchange(keyPair, salt, shouldAuthenticate, serverId, serverKey, challenge));
 
-            wrapper.send(Protocol26_3To26_4.class);
-            wrapper.cancel();
-
-            // The client answers before it starts compressing, which the server would no longer understand
-            LoginOptionsAppliedFilter.install(wrapper.user().getChannel());
-
-            final PacketWrapper applyOptions = wrapper.create(LOGIN_APPLY_OPTIONS_ID);
-            applyOptions.write(Types.BYTE, COMPRESSION_OPTION);
-            applyOptions.send(Protocol26_3To26_4.class);
-        });
-
-        // The key exchange was replaced, so ViaVersion runs the new one with the client and answers the server's itself
-        registerClientbound(State.LOGIN, ClientboundLoginPackets.HELLO.getId(), LOGIN_KEY_ID, OnlineModeLogin::handleServerHello);
-        registerServerbound(State.LOGIN, ServerboundLoginPackets.HELLO.getId(), ServerboundLoginPackets.HELLO.getId(), OnlineModeLogin::handleClientHello);
-        registerServerbound(State.LOGIN, LOGIN_KEY_ID, LOGIN_KEY_ID, OnlineModeLogin::handleClientKey);
-        registerServerbound(State.LOGIN, LOGIN_OPTIONS_APPLIED_ID, LOGIN_OPTIONS_APPLIED_ID, OnlineModeLogin::handleOptionsApplied);
-        for (final ServerboundLoginPackets packet : new ServerboundLoginPackets[]{ServerboundLoginPackets.CUSTOM_QUERY_ANSWER, ServerboundLoginPackets.LOGIN_ACKNOWLEDGED, ServerboundLoginPackets.COOKIE_RESPONSE}) {
-            registerServerbound(State.LOGIN, packet.getId(), packet.getId(), OnlineModeLogin::checkServerbound);
+            wrapper.write(Types.LONG, salt);
+            wrapper.write(Types.STRING, SessionKeys26_4.DEFAULT_SERVER_NAME);
+            wrapper.write(Types.BYTE_ARRAY_PRIMITIVE, keyPair.getPublic().getEncoded());
+            wrapper.write(Types.BOOLEAN, shouldAuthenticate);
+        } catch (final GeneralSecurityException e) {
+            throw new IllegalStateException("Failed to handle encryption request", e);
         }
-        for (final ClientboundLoginPackets packet : new ClientboundLoginPackets[]{ClientboundLoginPackets.CUSTOM_QUERY, ClientboundLoginPackets.COOKIE_REQUEST}) {
-            registerClientbound(State.LOGIN, packet.getId(), packet.getId(), OnlineModeLogin::rejectClientbound);
+    }
+
+    private void handleEncryptionResponse(final PacketWrapper wrapper) {
+        final UserConnection user = wrapper.user();
+        if (user.isClientSide()) {
+            return;
         }
+
+        wrapper.cancel();
+
+        final byte[] clientKey = wrapper.read(Types.BYTE_ARRAY_PRIMITIVE);
+        final byte[] signature = wrapper.read(Types.KEY_SIGNATURE_BYTES);
+        final ProtocolStorables26_4 storables = user.storables(this);
+        final ProtocolStorables26_4.KeyExchange keyExchange = Objects.requireNonNull(storables.keyExchange(), "Not in key exchange");
+        final String username = Objects.requireNonNull(storables.username(), "Player name not initialized");
+        try {
+            final SessionKeys26_4 sessionKeys = SessionKeys26_4.create(
+                true, keyExchange.keyPair(), SessionKeys26_4.DEFAULT_SERVER_NAME, SessionKeys26_4.decodePublicKey(clientKey), username,
+                user.getProtocolInfo().protocolVersion().getOriginalVersion(), keyExchange.salt(), keyExchange.shouldAuthenticate()
+            );
+            if (!MessageDigest.isEqual(sessionKeys.integrityDigest(), signature)) {
+                disconnect(user, "Invalid key signature");
+                return;
+            }
+
+            // Perform the old key exchange with a secret of our own, the server checks the session with the resulting hash
+            final SecretKey secretKey = LegacyEncryption.createSecretKey();
+            if (keyExchange.shouldAuthenticate()) {
+                final String serverHash = LegacyEncryption.serverHash(keyExchange.serverId(), keyExchange.serverKey(), secretKey);
+                Via.getManager().getProviders().get(SessionAuthenticationProvider.class).redirectSessionCheck(user, serverHash, sessionKeys.authenticationDigest());
+            }
+
+            storables.setPendingEncryptionKey(sessionKeys,
+                LegacyEncryption.encrypt(keyExchange.serverKey(), secretKey.getEncoded()),
+                LegacyEncryption.encrypt(keyExchange.serverKey(), keyExchange.challenge()));
+        } catch (final GeneralSecurityException e) {
+            disconnect(user, "Invalid key exchange");
+            return;
+        }
+
+        // The client only enables encryption once told to, old servers enable it right after receiving the key.
+        // Hold the key until the client has acknowledged the options, then send it
+        final PacketWrapper applyOptions = wrapper.create(ClientboundLoginPackets.APPLY_OPTIONS);
+        applyOptions.write(Types.BYTE, ENCRYPTION_OPTION);
+        applyOptions.send(Protocol26_3To26_4.class);
+    }
+
+    private static void disconnect(final UserConnection user, final String reason) {
+        final PacketWrapper disconnect = PacketWrapper.create(ClientboundLoginPackets.LOGIN_DISCONNECT, user);
+        disconnect.write(Types.COMPONENT, ComponentUtil.plainToJson(reason));
+        disconnect.sendFuture(Protocol26_3To26_4.class).addListener(future -> user.getChannel().close());
+    }
+
+    private static String stripQueryParams(final String host) {
+        if (host.length() <= 255) {
+            return host;
+        }
+
+        final int forwardedStart = host.indexOf('\0'); // Bungee's forwarding data
+        final String hostPart = forwardedStart == -1 ? host : host.substring(0, forwardedStart);
+        final int queryStart = hostPart.indexOf('?');
+        if (queryStart == -1) {
+            return host;
+        }
+
+        final String stripped = hostPart.substring(0, queryStart);
+        return forwardedStart == -1 ? stripped : stripped + host.substring(forwardedStart);
     }
 
     private void handleTransfer(final PacketWrapper wrapper) {
         wrapper.passthrough(Types.STRING); // Host
         wrapper.passthrough(Types.VAR_INT); // Port
-        wrapper.write(Types.VAR_INT, 0); // Properties
-    }
-
-    /**
-     * Removes the properties a 26.4 client appends to the host after a '?', such as the address it was given before
-     * resolving it. What proxies and mod loaders add after a null character is kept.
-     *
-     * @param host host as sent by the client
-     * @return host as an older client would have sent it
-     */
-    public static String stripHostProperties(final String host) {
-        final int suffixStart = host.indexOf('\0');
-        final String actualHost = suffixStart == -1 ? host : host.substring(0, suffixStart);
-        final int queryStart = actualHost.indexOf('?');
-        if (queryStart == -1) {
-            return host;
-        }
-
-        if (suffixStart != -1) {
-            return actualHost.substring(0, queryStart) + host.substring(suffixStart);
-        }
-        // Older servers read at most this many characters
-        return actualHost.substring(0, Math.min(queryStart, MAX_HOST_LENGTH));
-    }
-
-    public static int mappedPoiType(final int id) {
-        if (id == TEST_INSTANCE_POI_TYPE) {
-            return LIGHTNING_ROD_POI_TYPE;
-        } else if (id == LIGHTNING_ROD_POI_TYPE) {
-            return TEST_INSTANCE_POI_TYPE;
-        }
-        return id;
-    }
-
-    private void handleCustomPayload(final PacketWrapper wrapper) {
-        final String channel = Key.stripMinecraftNamespace(wrapper.passthrough(Types.STRING));
-        if (channel.equals(MOD_LIST_CHANNEL)) {
-            wrapper.cancel();
-        }
+        wrapper.write(Types.VAR_INT, 0); // No properties
     }
 
     @Override
@@ -290,18 +460,13 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
             StructuredDataKey.COOKING_FUEL, StructuredDataKey.BREWING_FUEL, StructuredDataKey.MOB_VISIBILITY, StructuredDataKey.SIGN_TEXT_BACK, StructuredDataKey.SIGN_TEXT_FRONT,
             StructuredDataKey.WAXED, StructuredDataKey.CUSHION_COLOR, StructuredDataKey.ATTACK_ANIMATION, StructuredDataKey.INTERACT_ANIMATION,
             StructuredDataKey.DISPENSE_BEHAVIOR);
-
-        // New synchronized registries and entries the client cannot do without
-        for (final Map.Entry<String, Tag> entry : MAPPINGS.registries().entrySet()) {
-            registryDataRewriter.addEntries(entry.getKey(), registryDataRewriter.entriesFromTag((CompoundTag) entry.getValue()));
-        }
-
         super.onMappingDataLoaded();
     }
 
     @Override
     public void register(final ViaProviders providers) {
-        providers.register(LoginAuthenticationProvider.class, new LoginAuthenticationProvider());
+        providers.register(SessionAuthenticationProvider.class, SessionAuthenticationProvider.UNSUPPORTED);
+        providers.register(LegacyKeyExchangeProvider.class, LegacyKeyExchangeProvider.UNSUPPORTED);
     }
 
     @Override
@@ -331,7 +496,7 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     }
 
     @Override
-    public BlockRewriter<ClientboundPacket26_3> getBlockRewriter() {
+    public BlockPacketRewriter26_4 getBlockRewriter() {
         return blockRewriter;
     }
 
@@ -361,12 +526,12 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     }
 
     @Override
-    public Types26_1<StructuredDataKeys26_3, EntityDataTypes26_3> types() {
+    public Types1_20_5<StructuredDataKeys26_3, EntityDataTypes26_3> types() {
         return VersionedTypes.V26_3;
     }
 
     @Override
-    public Types26_1<StructuredDataKeys26_3, EntityDataTypes26_3> mappedTypes() {
+    public Types1_20_5<StructuredDataKeys26_3, EntityDataTypes26_3> mappedTypes() {
         return VersionedTypes.V26_4;
     }
 

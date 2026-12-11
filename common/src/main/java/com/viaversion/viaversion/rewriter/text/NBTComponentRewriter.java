@@ -32,7 +32,7 @@ import com.viaversion.viaversion.api.type.Types;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
- * Rewrites nbt serialized components from 1.21.5 upwards. Can also handle json components, as still used by the login disconnect message.
+ * Rewrites nbt serialized components from 1.21.5 upwards, with basic handling for json components.
  *
  * @param <C> clientbound packet type
  */
@@ -54,7 +54,7 @@ public class NBTComponentRewriter<C extends ClientboundPacketType> extends Compo
 
     @Override
     protected void handleHoverEvent(final UserConnection connection, final JsonObject hoverEvent) {
-        // Only reached for components that are still sent as json, e.g. the login disconnect message
+        // To override if needed (don't forget to call super)
         final JsonElement actionElement = hoverEvent.get("action");
         if (actionElement == null || !actionElement.isJsonPrimitive()) {
             return;
@@ -71,7 +71,7 @@ public class NBTComponentRewriter<C extends ClientboundPacketType> extends Compo
                 hoverEvent.addProperty("id", protocol.getEntityRewriter().mappedEntityIdentifier(idElement.getAsString()));
             }
         } else if (action.equals("show_item")) {
-            // Only the item id is mapped, the data components are kept as they are
+            // Ideally handled via handleShowItem, but that requires NBT, so only the id is mapped and components are dropped
             final JsonElement idElement = hoverEvent.get("id");
             if (idElement != null && idElement.isJsonPrimitive()) {
                 final String mappedId = protocol.getMappingData().getFullItemMappings().mappedIdentifier(idElement.getAsString());
@@ -79,6 +79,7 @@ public class NBTComponentRewriter<C extends ClientboundPacketType> extends Compo
                     hoverEvent.addProperty("id", mappedId);
                 }
             }
+            hoverEvent.remove("components");
         }
     }
 

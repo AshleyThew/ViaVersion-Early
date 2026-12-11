@@ -63,8 +63,6 @@ public enum EntityTypes26_4 implements EntityType {
     // Projectiles
     PROJECTILE(ENTITY, null),
     ITEM_PROJECTILE(PROJECTILE, null),
-    SNOWBALL(ITEM_PROJECTILE),
-    ICE_BALL(ITEM_PROJECTILE),
     ENDER_PEARL(ITEM_PROJECTILE),
     EGG(ITEM_PROJECTILE),
     EXPERIENCE_BOTTLE(ITEM_PROJECTILE),
@@ -74,6 +72,10 @@ public enum EntityTypes26_4 implements EntityType {
     FISHING_BOBBER(PROJECTILE),
     WITHER_SKULL(PROJECTILE),
     DRAGON_FIREBALL(PROJECTILE), // Doesn't actually inherit fireball
+
+    BALL_PROJECTILE(ITEM_PROJECTILE, null),
+    SNOWBALL(BALL_PROJECTILE),
+    ICE_BALL(BALL_PROJECTILE),
 
     ABSTRACT_THROWN_POTION(ITEM_PROJECTILE, null),
     SPLASH_POTION(ABSTRACT_THROWN_POTION),
@@ -246,9 +248,9 @@ public enum EntityTypes26_4 implements EntityType {
     ZOMBIE(ABSTRACT_MONSTER),
     DROWNED(ZOMBIE),
     HUSK(ZOMBIE),
+    FROSTBITE(ZOMBIE),
     ZOMBIFIED_PIGLIN(ZOMBIE),
     ZOMBIE_VILLAGER(ZOMBIE),
-    FROSTBITE(ZOMBIE),
 
     GUARDIAN(ABSTRACT_MONSTER),
     ELDER_GUARDIAN(GUARDIAN),
@@ -306,7 +308,10 @@ public enum EntityTypes26_4 implements EntityType {
 
     @Override
     public int getId() {
-        return EntityTypeUtil.checkInitialized(this, id);
+        if (id == -1) {
+            throw new IllegalStateException("Ids have not been initialized yet (type " + name() + ")");
+        }
+        return id;
     }
 
     @Override

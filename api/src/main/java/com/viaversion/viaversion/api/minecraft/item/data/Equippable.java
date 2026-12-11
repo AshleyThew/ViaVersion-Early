@@ -37,10 +37,6 @@ import com.viaversion.viaversion.util.Rewritable;
 import io.netty.buffer.ByteBuf;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
-/**
- * @param soundEvent    equip sound, only nullable in 26.4+
- * @param shearingSound shearing sound, only nullable in 26.4+
- */
 public record Equippable(int equipmentSlot, @Nullable Holder<SoundEvent> soundEvent, @Nullable String model,
                          @Nullable String cameraOverlay, @Nullable HolderSet allowedEntities, boolean dispensable,
                          boolean swappable, boolean damageOnHurt, boolean equipOnInteract,
@@ -210,7 +206,6 @@ public record Equippable(int equipmentSlot, @Nullable Holder<SoundEvent> soundEv
 
         @Override
         public void write(final Ops ops, final Equippable value) {
-            // No default sounds anymore, absent sounds mean no sound
             ops.writeMap(map -> map
                 .write("slot", EnumTypes.EQUIPMENT_SLOT, value.equipmentSlot)
                 .writeOptional("equip_sound", Types.SOUND_EVENT, value.soundEvent)

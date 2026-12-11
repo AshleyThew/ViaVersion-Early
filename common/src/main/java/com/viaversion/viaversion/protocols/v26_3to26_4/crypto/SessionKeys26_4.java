@@ -17,10 +17,10 @@
  */
 package com.viaversion.viaversion.protocols.v26_3to26_4.crypto;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
-import java.security.InvalidKeyException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -31,237 +31,189 @@ import java.security.spec.NamedParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Random;
+import javax.crypto.Cipher;
 import javax.crypto.KeyAgreement;
 import javax.crypto.Mac;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * The session keys of the login key exchange used since 26.4, where side A is the server and side B the client.
- * <p>
- * X25519 key agreement, HKDF-SHA256 key derivation, an HMAC integrity digest over the exchanged values and
- * the server id given to the session server, as done by {@code net.minecraft.util.crypto.SessionKeyExchange}.
+ * Session keys of the 26.4+ login key exchange (X25519 protocol, HKDF-SHA256 keys, AES/CFB8 ciphers).
  */
 public final class SessionKeys26_4 {
 
-    public static final String SERVER_NAME = "server";
-    public static final int INTEGRITY_DIGEST_LENGTH = 32;
-    public static final int MAX_PUBLIC_KEY_LENGTH = 256 + 128;
-    private static final String KEY_ALGORITHM = "XDH";
-    private static final String MAC_ALGORITHM = "HmacSHA256";
-    private static final NamedParameterSpec CURVE = NamedParameterSpec.X25519;
+    public static final String DEFAULT_SERVER_NAME = "server";
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final byte[] HKDF_SALT = ByteBuffer.allocate(Long.BYTES * 3)
+        .putLong(3195254534265565831L).putLong(8302438179253405948L).putLong(6794457759077931664L).array();
     private static final byte SEPARATOR = '+';
-    private static final int STREAM_KEY_LENGTH = 16;
-    private static final int SIGNATURE_KEY_LENGTH = 32;
-    private static final int AUTH_DIGEST_BYTES = 25;
-    private static final long[] SALT_CONSTANT = {3195254534265565831L, 8302438179253405948L, 6794457759077931664L};
-    private static final char[] BASE32_HEX = "0123456789ABCDEFGHIJKLMNOPQRSTUV".toCharArray();
+    private static final char[] BASE_32_HEX = "0123456789ABCDEFGHIJKLMNOPQRSTUV".toCharArray();
 
-    private final byte[] serverToClientKey;
-    private final byte[] clientToServerKey;
-    private final byte[] serverToClientIv;
-    private final byte[] clientToServerIv;
+    private final SecretKey serverToClientKey;
+    private final SecretKey clientToServerKey;
     private final byte[] integrityDigest;
     private final String authenticationDigest;
+    private final IvParameterSpec serverToClientIv;
+    private final IvParameterSpec clientToServerIv;
 
-    private SessionKeys26_4(final byte[] serverToClientKey, final byte[] clientToServerKey, final byte[] integrityDigest, final String authenticationDigest) {
+    private SessionKeys26_4(
+        final SecretKey serverToClientKey, final SecretKey clientToServerKey,
+        final byte[] integrityDigest, final String authenticationDigest
+    ) {
         this.serverToClientKey = serverToClientKey;
         this.clientToServerKey = clientToServerKey;
         this.integrityDigest = integrityDigest;
         this.authenticationDigest = authenticationDigest;
 
         final Random ivRandom = new Random(Arrays.hashCode(integrityDigest));
-        this.serverToClientIv = new byte[16];
-        this.clientToServerIv = new byte[16];
+        final byte[] serverToClientIv = new byte[16];
+        final byte[] clientToServerIv = new byte[16];
         ivRandom.nextBytes(serverToClientIv);
         ivRandom.nextBytes(clientToServerIv);
+        this.serverToClientIv = new IvParameterSpec(serverToClientIv);
+        this.clientToServerIv = new IvParameterSpec(clientToServerIv);
     }
 
-    public static KeyPair generateKeyPair(final SecureRandom random) throws GeneralSecurityException {
-        final KeyPairGenerator generator = KeyPairGenerator.getInstance(KEY_ALGORITHM);
-        generator.initialize(CURVE, random);
-        return generator.generateKeyPair();
+    public static KeyPair createKeyPair() {
+        try {
+            final KeyPairGenerator generator = KeyPairGenerator.getInstance("XDH");
+            generator.initialize(NamedParameterSpec.X25519, RANDOM);
+            return generator.generateKeyPair();
+        } catch (final GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public static long createSalt() {
+        return RANDOM.nextLong();
     }
 
     /**
-     * Decodes an X.509 encoded public key, accepting X25519 keys only.
+     * Decodes an X.509 encoded X25519 public key as sent in the key packets.
      *
-     * @param encoded X.509 encoded key
-     * @return the decoded key
+     * @param encoded encoded key
+     * @return public key
      * @throws GeneralSecurityException if the key is malformed or not an X25519 key
      */
     public static PublicKey decodePublicKey(final byte[] encoded) throws GeneralSecurityException {
-        if (encoded.length > MAX_PUBLIC_KEY_LENGTH) {
-            throw new InvalidKeyException("Public key too long");
+        final PublicKey key = KeyFactory.getInstance("XDH").generatePublic(new X509EncodedKeySpec(encoded));
+        if (!(key instanceof final XECPublicKey xecKey) || !(xecKey.getParams() instanceof final NamedParameterSpec params)
+            || !params.getName().equals(NamedParameterSpec.X25519.getName())) {
+            throw new GeneralSecurityException("Wrong curve parameters");
         }
-
-        final PublicKey key = KeyFactory.getInstance(KEY_ALGORITHM).generatePublic(new X509EncodedKeySpec(encoded));
-        requireCurve(key);
         return key;
     }
 
     /**
-     * Derives the session keys.
+     * Derives the session keys from the own key pair and the peer's public key.
      *
+     * @param ownServerSide   whether the own side is the server
      * @param ownKeyPair      own key pair
-     * @param peerKey         public key of the other side
-     * @param ownIsServer     whether the own key pair is the server's (side A)
-     * @param protocolVersion protocol version, including the snapshot bit for snapshots
+     * @param ownName         own name, the player name for clients, the server id for servers
+     * @param peerKey         peer public key
+     * @param peerName        peer name
+     * @param protocolVersion protocol version of the connection, including the snapshot bit
      * @param salt            salt sent by the server
-     * @param authenticate    whether the server asked for authentication
-     * @param serverName      server name sent by the server
-     * @param clientName      the client's name
-     * @return the session keys
-     * @throws GeneralSecurityException if the keys are not X25519 keys or the agreement fails
+     * @param authenticate    whether the server requested authentication
+     * @return session keys
      */
-    public static SessionKeys26_4 derive(
-        final KeyPair ownKeyPair, final PublicKey peerKey, final boolean ownIsServer,
-        final int protocolVersion, final long salt, final boolean authenticate, final String serverName, final String clientName
+    public static SessionKeys26_4 create(
+        final boolean ownServerSide, final KeyPair ownKeyPair, final String ownName,
+        final PublicKey peerKey, final String peerName,
+        final int protocolVersion, final long salt, final boolean authenticate
     ) throws GeneralSecurityException {
-        requireCurve(peerKey);
-        final PublicKey serverKey = ownIsServer ? ownKeyPair.getPublic() : peerKey;
-        final PublicKey clientKey = ownIsServer ? peerKey : ownKeyPair.getPublic();
-
-        final KeyAgreement agreement = KeyAgreement.getInstance(KEY_ALGORITHM);
-        agreement.init(ownKeyPair.getPrivate(), CURVE);
-        agreement.doPhase(peerKey, true);
-        final byte[] sharedSecret = agreement.generateSecret();
-
-        final byte[] extractSalt = ByteBuffer.allocate(Long.BYTES * (1 + SALT_CONSTANT.length))
-            .putLong(salt).putLong(SALT_CONSTANT[0]).putLong(SALT_CONSTANT[1]).putLong(SALT_CONSTANT[2]).array();
-        final byte[] pseudoRandomKey = hmac(extractSalt, sharedSecret);
-        Arrays.fill(sharedSecret, (byte) 0);
-
-        final String connectionParams = "a=" + serverName + ";b=" + clientName + ";protocol=" + protocolVersion;
+        final PublicKey serverKey = ownServerSide ? ownKeyPair.getPublic() : peerKey;
+        final PublicKey clientKey = ownServerSide ? peerKey : ownKeyPair.getPublic();
+        final String serverName = ownServerSide ? ownName : peerName;
+        final String clientName = ownServerSide ? peerName : ownName;
         final String authParams = "a=" + serverName + ";b=" + clientName;
-        final byte[] aToB = expand(pseudoRandomKey, "a_to_b;" + connectionParams, STREAM_KEY_LENGTH);
-        final byte[] bToA = expand(pseudoRandomKey, "b_to_a;" + connectionParams, STREAM_KEY_LENGTH);
-        final byte[] authKey = expand(pseudoRandomKey, "authenticate;" + authParams, SIGNATURE_KEY_LENGTH);
-        final byte[] verifyKey = expand(pseudoRandomKey, "verify;" + authParams, SIGNATURE_KEY_LENGTH);
-        Arrays.fill(pseudoRandomKey, (byte) 0);
+        final String connectionParams = authParams + ";protocol=" + protocolVersion;
 
-        final Mac integrity = mac(verifyKey);
-        integrity.update(ByteBuffer.allocate(Integer.BYTES).putInt(protocolVersion).array());
-        integrity.update(SEPARATOR);
-        integrity.update(ByteBuffer.allocate(Long.BYTES).putLong(salt).array());
-        integrity.update(SEPARATOR);
-        integrity.update((byte) (authenticate ? 1 : 2));
-        integrity.update(SEPARATOR);
-        integrity.update(serverName.getBytes(StandardCharsets.UTF_8));
-        integrity.update(SEPARATOR);
-        integrity.update(serverKey.getEncoded());
-        integrity.update(SEPARATOR);
-        integrity.update(clientName.getBytes(StandardCharsets.UTF_8));
-        integrity.update(SEPARATOR);
-        integrity.update(clientKey.getEncoded());
-        final byte[] integrityDigest = integrity.doFinal();
+        final KeyAgreement keyAgreement = KeyAgreement.getInstance("XDH");
+        keyAgreement.init(ownKeyPair.getPrivate(), NamedParameterSpec.X25519);
+        keyAgreement.doPhase(peerKey, true);
+        final byte[] sharedSecret = keyAgreement.generateSecret();
 
-        final Mac authentication = mac(authKey);
-        authentication.update(serverKey.getEncoded());
-        authentication.update(SEPARATOR);
-        authentication.update(clientKey.getEncoded());
-        final String authenticationDigest = base32Hex(Arrays.copyOf(authentication.doFinal(), AUTH_DIGEST_BYTES));
-        Arrays.fill(authKey, (byte) 0);
-        Arrays.fill(verifyKey, (byte) 0);
+        final byte[] pseudoRandomKey = hmac(concat(ByteBuffer.allocate(Long.BYTES).putLong(salt).array(), HKDF_SALT), sharedSecret);
+        final SecretKey serverToClientKey = new SecretKeySpec(expand(pseudoRandomKey, "a_to_b;" + connectionParams, 16), "AES");
+        final SecretKey clientToServerKey = new SecretKeySpec(expand(pseudoRandomKey, "b_to_a;" + connectionParams, 16), "AES");
+        final byte[] authenticationKey = expand(pseudoRandomKey, "authenticate;" + authParams, 32);
+        final byte[] integrityKey = expand(pseudoRandomKey, "verify;" + authParams, 32);
 
-        return new SessionKeys26_4(aToB, bToA, integrityDigest, authenticationDigest);
+        final ByteArrayOutputStream integrityData = new ByteArrayOutputStream();
+        integrityData.writeBytes(ByteBuffer.allocate(Integer.BYTES).putInt(protocolVersion).array());
+        integrityData.write(SEPARATOR);
+        integrityData.writeBytes(ByteBuffer.allocate(Long.BYTES).putLong(salt).array());
+        integrityData.write(SEPARATOR);
+        integrityData.write(authenticate ? 1 : 2);
+        integrityData.write(SEPARATOR);
+        writePeer(integrityData, serverName, serverKey);
+        integrityData.write(SEPARATOR);
+        writePeer(integrityData, clientName, clientKey);
+        final byte[] integrityDigest = hmac(integrityKey, integrityData.toByteArray());
+
+        final byte[] authenticationDigest = hmac(authenticationKey, concat(serverKey.getEncoded(), new byte[]{SEPARATOR}, clientKey.getEncoded()));
+        return new SessionKeys26_4(serverToClientKey, clientToServerKey, integrityDigest, base32Hex(Arrays.copyOf(authenticationDigest, 25)));
     }
 
-    /**
-     * Encodes data as unpadded RFC 4648 base32hex with upper case letters.
-     *
-     * @param data data, its length a multiple of 5 bytes
-     * @return the encoded string
-     */
-    public static String base32Hex(final byte[] data) {
-        if (data.length % 5 != 0) {
-            throw new IllegalArgumentException("Only whole 5 byte groups are supported");
-        }
-
-        final StringBuilder builder = new StringBuilder(data.length * 8 / 5);
-        long buffer = 0;
-        int bits = 0;
-        for (final byte b : data) {
-            buffer = (buffer << 8) | (b & 0xFF);
-            bits += 8;
-            while (bits >= 5) {
-                builder.append(BASE32_HEX[(int) (buffer >> (bits - 5)) & 31]);
-                bits -= 5;
-            }
-        }
-        return builder.toString();
-    }
-
-    private static void requireCurve(final PublicKey key) throws InvalidKeyException {
-        if (!(key instanceof final XECPublicKey xecKey) || !(xecKey.getParams() instanceof final NamedParameterSpec spec)
-            || !spec.getName().equals(CURVE.getName())) {
-            throw new InvalidKeyException("Not an X25519 key");
-        }
-    }
-
-    private static byte[] expand(final byte[] pseudoRandomKey, final String info, final int length) throws GeneralSecurityException {
-        final Mac mac = mac(pseudoRandomKey);
-        final byte[] infoBytes = info.getBytes(StandardCharsets.UTF_8);
-        final byte[] output = new byte[length];
-        byte[] block = new byte[0];
-        int position = 0;
-        for (int counter = 1; position < length; counter++) {
-            mac.update(block);
-            mac.update(infoBytes);
-            mac.update((byte) counter);
-            block = mac.doFinal();
-            final int copied = Math.min(block.length, length - position);
-            System.arraycopy(block, 0, output, position, copied);
-            position += copied;
-        }
-        return output;
-    }
-
-    private static byte[] hmac(final byte[] key, final byte[] data) throws GeneralSecurityException {
-        return mac(key).doFinal(data);
-    }
-
-    private static Mac mac(final byte[] key) throws GeneralSecurityException {
-        final Mac mac = Mac.getInstance(MAC_ALGORITHM);
-        mac.init(new SecretKeySpec(key, MAC_ALGORITHM));
-        return mac;
-    }
-
-    public byte[] serverToClientKey() {
-        return serverToClientKey;
-    }
-
-    public byte[] clientToServerKey() {
-        return clientToServerKey;
-    }
-
-    public byte[] serverToClientIv() {
-        return serverToClientIv;
-    }
-
-    public byte[] clientToServerIv() {
-        return clientToServerIv;
-    }
-
-    /**
-     * Returns the digest the client sends with its key, proving both sides saw the same values.
-     *
-     * @return integrity digest
-     */
     public byte[] integrityDigest() {
-        return integrityDigest;
+        return integrityDigest.clone();
     }
 
-    /**
-     * Returns the server id the client gave to the session server when joining.
-     *
-     * @return server id sent to the session server
-     */
     public String authenticationDigest() {
         return authenticationDigest;
     }
 
-    @Override
-    public String toString() {
-        return "SessionKeys26_4";
+    public Cipher clientboundCipher(final int opMode) throws GeneralSecurityException {
+        return cipher(opMode, serverToClientKey, serverToClientIv);
+    }
+
+    public Cipher serverboundCipher(final int opMode) throws GeneralSecurityException {
+        return cipher(opMode, clientToServerKey, clientToServerIv);
+    }
+
+    private static Cipher cipher(final int opMode, final SecretKey key, final IvParameterSpec iv) throws GeneralSecurityException {
+        final Cipher cipher = Cipher.getInstance("AES/CFB8/NoPadding");
+        cipher.init(opMode, key, iv);
+        return cipher;
+    }
+
+    private static void writePeer(final ByteArrayOutputStream output, final String name, final PublicKey key) {
+        output.writeBytes(name.getBytes(StandardCharsets.UTF_8));
+        output.write(SEPARATOR);
+        output.writeBytes(key.getEncoded());
+    }
+
+    private static byte[] expand(final byte[] pseudoRandomKey, final String info, final int length) throws GeneralSecurityException {
+        return Arrays.copyOf(hmac(pseudoRandomKey, concat(info.getBytes(StandardCharsets.UTF_8), new byte[]{1})), length);
+    }
+
+    private static byte[] hmac(final byte[] key, final byte[] data) throws GeneralSecurityException {
+        final Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(key, "HmacSHA256"));
+        return mac.doFinal(data);
+    }
+
+    private static byte[] concat(final byte[]... arrays) {
+        final ByteArrayOutputStream output = new ByteArrayOutputStream();
+        for (final byte[] array : arrays) {
+            output.writeBytes(array);
+        }
+        return output.toByteArray();
+    }
+
+    private static String base32Hex(final byte[] data) {
+        final StringBuilder builder = new StringBuilder(data.length * 8 / 5);
+        for (int i = 0; i < data.length; i += 5) {
+            long buffer = 0;
+            for (int j = 0; j < 5; j++) {
+                buffer = (buffer << 8) | (data[i + j] & 0xFF);
+            }
+            for (int shift = 35; shift >= 0; shift -= 5) {
+                builder.append(BASE_32_HEX[(int) (buffer >> shift) & 0x1F]);
+            }
+        }
+        return builder.toString();
     }
 }

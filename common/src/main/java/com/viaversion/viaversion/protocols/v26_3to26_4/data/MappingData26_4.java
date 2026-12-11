@@ -20,13 +20,11 @@ package com.viaversion.viaversion.protocols.v26_3to26_4.data;
 import com.viaversion.nbt.tag.CompoundTag;
 import com.viaversion.viaversion.api.data.MappingDataBase;
 import com.viaversion.viaversion.api.data.MappingDataLoader;
-import com.viaversion.viaversion.api.data.Mappings;
-import org.checkerframework.checker.nullness.qual.Nullable;
 
 public final class MappingData26_4 extends MappingDataBase {
 
-    private CompoundTag registries;
-    private Mappings fluidMappings;
+    private CompoundTag blockSoundSetRegistry;
+    private CompoundTag dispenseBehaviorRegistry;
 
     public MappingData26_4() {
         super("26.3", "26.4");
@@ -34,32 +32,15 @@ public final class MappingData26_4 extends MappingDataBase {
 
     @Override
     protected void loadExtras(final CompoundTag data) {
-        registries = MappingDataLoader.INSTANCE.loadNBTFromFile("registries-26.4.nbt");
-
-        // Flowing and still fluids were merged
-        fluidMappings = loadMappings(data, "fluids");
+        blockSoundSetRegistry = MappingDataLoader.INSTANCE.loadNBTFromFile("block-sound-set-registry-26.4.nbt");
+        dispenseBehaviorRegistry = MappingDataLoader.INSTANCE.loadNBTFromFile("dispense-behavior-registry-26.4.nbt");
     }
 
-    /**
-     * Returns the vanilla registry entries a 26.4 client cannot do without and older servers do not send, by registry key.
-     * These are all entries of the newly synchronized registries, and the new entries of other registries its items refer to.
-     *
-     * @return registry entries by registry key and entry key
-     */
-    public CompoundTag registries() {
-        return registries;
-    }
-
-    /**
-     * Returns the vanilla entries of the block sound set registry, which is synchronized as of 26.4.
-     *
-     * @return block sound set registry entries by key
-     */
     public CompoundTag blockSoundSetRegistry() {
-        return registries.getCompoundTag("block_sound_set");
+        return blockSoundSetRegistry;
     }
 
-    public @Nullable Mappings fluidMappings() {
-        return fluidMappings;
+    public CompoundTag dispenseBehaviorRegistry() {
+        return dispenseBehaviorRegistry;
     }
 }

@@ -106,9 +106,9 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
     private boolean validate1_8EntityStatusBits;
     private boolean emulateNegativeJumpBoost;
     private boolean ignore1_20_5To1_21_4ClickItems;
+    private boolean emulate26_3BiomeZoom;
     private boolean sendPlayerDetails;
     private boolean sendServerDetails;
-    private boolean translateOnlineModeLogin;
 
     public AbstractViaConfig(final File configFile, final Logger logger) {
         super(configFile, logger);
@@ -188,9 +188,9 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
         validate1_8EntityStatusBits = getBoolean("validate-1_8-entity-status-bits", true);
         emulateNegativeJumpBoost = getBoolean("emulate-negative-jump-boost", true);
         ignore1_20_5To1_21_4ClickItems = getBoolean("ignore-1_20_5-1_21_4-click-items", true);
+        emulate26_3BiomeZoom = getBoolean("emulate-26_3-biome-zoom", false);
         sendPlayerDetails = getBoolean("send-player-details", true);
         sendServerDetails = getBoolean("send-server-details", true);
-        translateOnlineModeLogin = getBoolean("translate-online-mode-login", true);
         packetTrackerConfig = loadRateLimitConfig(getSection("packet-limiter"), "%pps", 1);
         packetSizeTrackerConfig = loadRateLimitConfig(getSection("packet-size-limiter"), "%bps", 1024);
 
@@ -690,6 +690,11 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
     }
 
     @Override
+    public boolean emulate26_3BiomeZoom() {
+        return emulate26_3BiomeZoom;
+    }
+
+    @Override
     public boolean sendPlayerDetails() {
         return sendPlayerDetails;
     }
@@ -697,10 +702,5 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
     @Override
     public boolean sendServerDetails() {
         return sendServerDetails;
-    }
-
-    @Override
-    public boolean translateOnlineModeLogin() {
-        return translateOnlineModeLogin;
     }
 }

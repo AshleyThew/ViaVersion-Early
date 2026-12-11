@@ -18,11 +18,13 @@
 package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
 
 import com.viaversion.nbt.tag.CompoundTag;
+import com.viaversion.nbt.tag.NumberTag;
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.data.MaxDamage26_4;
 import com.viaversion.viaversion.rewriter.text.NBTComponentRewriter;
-import org.checkerframework.checker.nullness.qual.Nullable;
+import com.viaversion.viaversion.util.TagUtil;
 
 public final class ComponentRewriter26_4 extends NBTComponentRewriter<ClientboundPacket26_3> {
 
@@ -31,12 +33,23 @@ public final class ComponentRewriter26_4 extends NBTComponentRewriter<Clientboun
     }
 
     @Override
-    protected void handleShowItem(final UserConnection connection, final CompoundTag itemTag, @Nullable final CompoundTag componentsTag) {
+    protected void handleShowItem(final UserConnection connection, final CompoundTag itemTag, final CompoundTag componentsTag) {
         super.handleShowItem(connection, itemTag, componentsTag);
-        if (componentsTag != null) {
-            // The empty sound event was removed, such as from instruments, jukebox songs and consume effects
-            BlockItemPacketRewriter26_4.replaceEmptySounds(componentsTag, false);
-            BlockItemPacketRewriter26_4.replaceZeroDurability(itemTag.getString("id"), componentsTag);
+        if (componentsTag == null) {
+            return;
+        }
+
+        final NumberTag damage = TagUtil.getNamespacedNumberTag(componentsTag, "damage");
+        if (damage == null || TagUtil.containsNamespaced(componentsTag, "unbreakable")) {
+            return;
+        }
+
+        final NumberTag customMaxDamage = TagUtil.getNamespacedNumberTag(componentsTag, "max_damage");
+        final int maxDamage = customMaxDamage != null
+            ? customMaxDamage.asInt()
+            : MaxDamage26_4.maxDamage(protocol.getMappingData().getFullItemMappings().mappedId(itemTag.getString("id")));
+        if (maxDamage > 0 && damage.asInt() >= maxDamage) {
+            componentsTag.putInt(TagUtil.getNamespacedTagKey(componentsTag, "damage"), maxDamage - 1);
         }
     }
 }
