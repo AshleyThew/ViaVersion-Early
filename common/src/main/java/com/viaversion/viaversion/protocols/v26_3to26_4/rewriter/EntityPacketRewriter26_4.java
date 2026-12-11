@@ -35,6 +35,8 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
 
     private static final int ENTITY_PATHS_SUBSCRIPTION_ID = 5;
     private static final int CANCEL_USE_ITEM_ACTION = 7;
+    private static final int OFF_HAND = 1;
+    private static final int HOTBAR_SLOTS = 9;
 
     public EntityPacketRewriter26_4(final Protocol26_3To26_4 protocol) {
         super(protocol);
@@ -75,13 +77,44 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
             wrapper.read(Types.BOOLEAN); // Debug
         });
 
+        // Keep track of what cancelling the use of an item needs
+        protocol.appendClientbound(ClientboundPackets26_3.SET_HELD_SLOT, wrapper -> {
+            final int slot = wrapper.passthrough(Types.VAR_INT);
+            storables(wrapper).setSelectedSlot(slot);
+        });
+        protocol.appendServerbound(ServerboundPackets26_3.SET_CARRIED_ITEM, wrapper -> {
+            final short slot = wrapper.passthrough(Types.SHORT);
+            storables(wrapper).setSelectedSlot(slot);
+        });
+        protocol.appendServerbound(ServerboundPackets26_3.USE_ITEM, wrapper -> {
+            final int hand = wrapper.passthrough(Types.VAR_INT);
+            storables(wrapper).setUsingOffHand(hand == OFF_HAND);
+        });
+
         protocol.registerServerbound(ServerboundPackets26_3.PLAYER_ACTION, wrapper -> {
             final int action = wrapper.read(Types.VAR_INT);
-            if (action == CANCEL_USE_ITEM_ACTION) {
+            if (action != CANCEL_USE_ITEM_ACTION) {
+                wrapper.write(Types.VAR_INT, action > CANCEL_USE_ITEM_ACTION ? action - 1 : action);
+                return;
+            }
+
+            // Sent when pausing the game. Dropping it leaves the server using the item, and releasing it would fire bows and
+            // throw tridents, but older servers stop using an item in the main hand when the selected slot changes, so select another one and back
+            final ProtocolStorables26_4 storables = storables(wrapper);
+            if (storables.usingOffHand()) {
+                // Nothing stops the use of an item in the off hand without side effects, it goes on until released
                 wrapper.cancel();
                 return;
             }
-            wrapper.write(Types.VAR_INT, action > CANCEL_USE_ITEM_ACTION ? action - 1 : action);
+
+            final int slot = storables.selectedSlot();
+            final PacketWrapper selectOther = wrapper.create(ServerboundPackets26_3.SET_CARRIED_ITEM);
+            selectOther.write(Types.SHORT, (short) ((slot + 1) % HOTBAR_SLOTS));
+            selectOther.sendToServer(Protocol26_3To26_4.class);
+
+            wrapper.clearPacket();
+            wrapper.setPacketType(ServerboundPackets26_3.SET_CARRIED_ITEM);
+            wrapper.write(Types.SHORT, (short) slot);
         });
 
         protocol.registerClientbound(ClientboundPackets26_3.MOVE_ENTITY_POS, this::handleVecDelta);
@@ -133,6 +166,10 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
                 wrapper.write(Types.VAR_INT, 0); // Stuck countdown
             }
         });
+    }
+
+    private ProtocolStorables26_4 storables(final PacketWrapper wrapper) {
+        return wrapper.user().storables(protocol);
     }
 
     private void storeHeadYaw(final PacketWrapper wrapper, final int entityId, final byte headYaw) {
