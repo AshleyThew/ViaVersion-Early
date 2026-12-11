@@ -25,15 +25,55 @@ import com.viaversion.viaversion.exception.CancelCodecException;
 import com.viaversion.viaversion.exception.InformativeException;
 import com.viaversion.viaversion.platform.ViaDecodeHandler;
 import com.viaversion.viaversion.util.PipelineUtil;
+import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPipeline;
+import io.netty.handler.codec.ByteToMessageDecoder;
+import java.util.List;
 
 @ChannelHandler.Sharable
 public final class BukkitDecodeHandler extends ViaDecodeHandler {
+    private boolean handledCompression = BukkitChannelInitializer.COMPRESSION_ENABLED_EVENT != null || Boolean.getBoolean("com.viaversion.disableLegacyCompressionReorder");
 
     public BukkitDecodeHandler(final UserConnection connection) {
         super(connection);
+    }
+
+    @Override
+    protected void decode(final ChannelHandlerContext ctx, final ByteBuf buf, final List<Object> out) throws Exception {
+        if (!handledCompression && connection.getProtocolInfo().compressionEnabled() && handleCompressionOrder(ctx, buf, out)) {
+            return;
+        }
+        super.decode(ctx, buf, out);
+    }
+
+    // 26.4+ clients acknowledge compression before the server enables it, so older servers can enable it while reading a packet
+    // instead of while writing one. The encoder only fixes the order on the next write, so packets read before that arrive compressed.
+    private boolean handleCompressionOrder(final ChannelHandlerContext ctx, final ByteBuf buf, final List<Object> out) throws Exception {
+        final ChannelPipeline pipeline = ctx.pipeline();
+        final List<String> names = pipeline.names();
+        final int decompressorIndex = names.indexOf(BukkitChannelInitializer.MINECRAFT_DECOMPRESSOR);
+        if (decompressorIndex == -1) {
+            return false;
+        }
+
+        handledCompression = true;
+        final ViaInjector injector = Via.getManager().getInjector();
+        if (decompressorIndex < names.indexOf(injector.getDecoderName())) {
+            return false;
+        }
+
+        final List<Object> decompressed = PipelineUtil.callDecode((ByteToMessageDecoder) pipeline.get(BukkitChannelInitializer.MINECRAFT_DECOMPRESSOR), ctx, buf);
+        pipeline.addAfter(BukkitChannelInitializer.MINECRAFT_COMPRESSOR, injector.getEncoderName(), pipeline.remove(injector.getEncoderName()));
+        pipeline.addAfter(BukkitChannelInitializer.MINECRAFT_DECOMPRESSOR, injector.getDecoderName(), pipeline.remove(injector.getDecoderName()));
+
+        // Output of this (now removed) context would still go to the decompressor, so pass the packet on from behind the decompressor instead
+        final ChannelHandlerContext decompressorContext = pipeline.context(BukkitChannelInitializer.MINECRAFT_DECOMPRESSOR);
+        for (final Object packet : decompressed) {
+            decompressorContext.fireChannelRead(packet);
+        }
+        return true;
     }
 
     @Override
