@@ -29,12 +29,14 @@ import com.viaversion.viaversion.api.minecraft.chunks.DataPaletteImpl;
 import com.viaversion.viaversion.api.minecraft.chunks.PaletteType;
 import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
 import com.viaversion.viaversion.api.protocol.packet.State;
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.api.type.Type;
 import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkBiomesType1_21_5;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkBiomesType26_4;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkType26_1;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkType26_4;
+import com.viaversion.viaversion.protocols.v1_14_4to1_15.storage.BiomeColumnsStorage;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
@@ -44,6 +46,8 @@ import com.viaversion.viaversion.protocols.v26_3to26_4.storage.ProtocolStorables
 import com.viaversion.viaversion.rewriter.block.BlockRewriter1_21_5;
 import com.viaversion.viaversion.util.MathUtil;
 import io.netty.channel.Channel;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -55,6 +59,8 @@ import java.util.logging.Level;
  * Biomes are stored for every block instead of in cells of 4x4x4 blocks. With emulate-26_3-biome-zoom, blocks take their
  * biome from the cell the 26.3 client would have picked, including cells of neighbouring chunks, so the cells of loaded chunks
  * are kept around and neighbours are sent again when cells they read change.
+ * <p>
+ * Servers older than 1.15 have a biome per block column. Those are kept from before the 1.15 conversion and used as they are.
  */
 public final class BlockPacketRewriter26_4 extends BlockRewriter1_21_5<ClientboundPacket26_3> {
 
@@ -128,6 +134,19 @@ public final class BlockPacketRewriter26_4 extends BlockRewriter1_21_5<Clientbou
     public Chunk handleChunk1_18(final PacketWrapper wrapper) {
         final Chunk chunk = super.handleChunk1_18(wrapper);
         final ChunkSection[] sections = chunk.getSections();
+        final UserConnection connection = wrapper.user();
+        if (connection.getProtocolInfo().serverProtocolVersion().olderThan(ProtocolVersion.v1_15)) {
+            // Columns of packets dropped on the way do not match, skip them
+            int[] columns;
+            do {
+                columns = BiomeColumnsStorage.take(connection, chunk.getX(), chunk.getZ());
+            } while (columns != null && sections.length != 0 && !matchesCells(sections[0].palette(PaletteType.BIOMES), columns));
+            if (columns != null) {
+                setBiomeColumns(sections, columns);
+                return chunk;
+            }
+        }
+
         if (!Via.getConfig().emulate26_3BiomeZoom()) {
             for (final ChunkSection section : sections) {
                 section.addPalette(PaletteType.BIOMES, expandBiomes(section.palette(PaletteType.BIOMES)));
@@ -135,7 +154,6 @@ public final class BlockPacketRewriter26_4 extends BlockRewriter1_21_5<Clientbou
             return chunk;
         }
 
-        final UserConnection connection = wrapper.user();
         final ProtocolStorables26_4 storables = connection.storables(protocol);
         final DataPalette[] cells = new DataPalette[sections.length];
         for (int i = 0; i < sections.length; i++) {
@@ -257,6 +275,61 @@ public final class BlockPacketRewriter26_4 extends BlockRewriter1_21_5<Clientbou
             }
         }
         return BlockBiomes26_4.toBlockBiomes(chunks, chunkX, chunkZ, tracker.currentMinY() >> 4, storables.biomeZoomSeed());
+    }
+
+    /**
+     * Returns whether the columns belong to the cells, which 1.15 took from the middle column of each.
+     *
+     * @param cells   biome cells of a section
+     * @param columns biome ids indexed by {@code z << 4 | x}
+     * @return whether the columns match the cells
+     */
+    private static boolean matchesCells(final DataPalette cells, final int[] columns) {
+        for (int cellZ = 0; cellZ < 4; cellZ++) {
+            for (int cellX = 0; cellX < 4; cellX++) {
+                final int column = columns[(cellZ << 2 | 2) << 4 | cellX << 2 | 2];
+                if (cells.idAt(cells.index(cellX, 0, cellZ)) != (column != -1 ? column : 0)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Fills every section with the biomes of the block columns.
+     *
+     * @param sections chunk sections
+     * @param columns  biome ids indexed by {@code z << 4 | x}
+     */
+    private static void setBiomeColumns(final ChunkSection[] sections, final int[] columns) {
+        final IntList ids = new IntArrayList(1);
+        final byte[] paletteIndexes = new byte[columns.length];
+        for (int i = 0; i < columns.length; i++) {
+            // Also catch invalid biomes with id -1, as when converting to 1.18
+            final int id = columns[i] != -1 ? columns[i] : 0;
+            int paletteIndex = ids.indexOf(id);
+            if (paletteIndex == -1) {
+                paletteIndex = ids.size();
+                ids.add(id);
+            }
+            paletteIndexes[i] = (byte) paletteIndex;
+        }
+
+        for (final ChunkSection section : sections) {
+            final DataPaletteImpl biomes = new DataPaletteImpl(ChunkSection.SIZE, ids.size());
+            for (int i = 0; i < ids.size(); i++) {
+                biomes.addId(ids.getInt(i));
+            }
+            if (ids.size() > 1) {
+                for (int y = 0; y < 16; y++) {
+                    for (int column = 0; column < columns.length; column++) {
+                        biomes.setPaletteIndexAt(biomes.index(column & 15, y, column >> 4), paletteIndexes[column] & 0xFF);
+                    }
+                }
+            }
+            section.addPalette(PaletteType.BIOMES, biomes);
+        }
     }
 
     // Biomes are now sent per block instead of 4x4x4 quarts...

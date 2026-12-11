@@ -18,11 +18,13 @@
 package com.viaversion.viaversion.protocols.v1_14_4to1_15.rewriter;
 
 import com.viaversion.viaversion.api.protocol.remapper.PacketHandlers;
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkType1_14;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkType1_15;
 import com.viaversion.viaversion.protocols.v1_14_3to1_14_4.packet.ClientboundPackets1_14_4;
 import com.viaversion.viaversion.protocols.v1_14_4to1_15.Protocol1_14_4To1_15;
+import com.viaversion.viaversion.protocols.v1_14_4to1_15.storage.BiomeColumnsStorage;
 
 public final class WorldPacketRewriter1_15 {
 
@@ -45,11 +47,24 @@ public final class WorldPacketRewriter1_15 {
                     for (int i = 1; i < 64; ++i) {
                         System.arraycopy(newBiomeData, 0, newBiomeData, i * 16, 16);
                     }
+
+                    // 26.4 clients have biomes per block again
+                    if (biomeData.length == 256 && connection.getProtocolInfo().protocolVersion().newerThanOrEqualTo(ProtocolVersion.v26_4)) {
+                        BiomeColumnsStorage storage = connection.get(BiomeColumnsStorage.class);
+                        if (storage == null) {
+                            storage = new BiomeColumnsStorage();
+                            connection.put(storage);
+                        }
+                        storage.add(chunk.getX(), chunk.getZ(), biomeData);
+                    }
                 }
 
                 chunk.setBiomeData(newBiomeData);
             }
         });
+
+        // Columns of chunks that did not get to the client before joining a server are not needed anymore
+        protocol.appendClientbound(ClientboundPackets1_14_4.LOGIN, wrapper -> wrapper.user().remove(BiomeColumnsStorage.class));
 
         protocol.replaceClientbound(ClientboundPackets1_14_4.LEVEL_PARTICLES, new PacketHandlers() {
             @Override
