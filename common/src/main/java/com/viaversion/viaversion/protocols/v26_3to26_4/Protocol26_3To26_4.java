@@ -221,8 +221,7 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
             dispenseBehaviorsPacket.send(Protocol26_3To26_4.class);
         });
 
-        // Client intention now allows additional query params, but those are backwards compatible.
-        // Strip down if needed to stay under the old 255 limit
+        // Client intention now allows additional query params, which older servers and plugins would take as part of the host name
         registerServerbound(State.HANDSHAKE, ServerboundHandshakePackets.CLIENT_INTENTION, wrapper -> {
             wrapper.passthrough(Types.VAR_INT); // Protocol version
             final String host = wrapper.read(Types.STRING);
@@ -403,10 +402,6 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     }
 
     private static String stripQueryParams(final String host) {
-        if (host.length() <= 255) {
-            return host;
-        }
-
         final int forwardedStart = host.indexOf('\0'); // Bungee's forwarding data
         final String hostPart = forwardedStart == -1 ? host : host.substring(0, forwardedStart);
         final int queryStart = hostPart.indexOf('?');
