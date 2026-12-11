@@ -19,6 +19,7 @@ package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
 
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.minecraft.Particle;
+import com.viaversion.viaversion.api.minecraft.item.StructuredItem;
 import com.viaversion.viaversion.api.protocol.Protocol;
 import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
@@ -32,7 +33,14 @@ public final class ParticleRewriter26_4 extends ParticleRewriter<ClientboundPack
 
     @Override
     public void rewriteParticle(final UserConnection connection, final Particle particle) {
+        final boolean snowball = particle.id() == protocol.getMappingData().getParticleMappings().id("item_snowball");
         super.rewriteParticle(connection, particle);
+        if (snowball) {
+            // Snowballs use the item particle of their item now
+            particle.setId(protocol.getMappingData().getParticleMappings().mappedId("item"));
+            particle.add(protocol.getItemRewriter().mappedItemTemplateType(), new StructuredItem(protocol.getMappingData().getFullItemMappings().mappedId("snowball"), 1));
+            return;
+        }
 
         final String identifier = protocol.getMappingData().getParticleMappings().mappedIdentifier(particle.id());
         if ("minecraft:current_down".equals(identifier)) {

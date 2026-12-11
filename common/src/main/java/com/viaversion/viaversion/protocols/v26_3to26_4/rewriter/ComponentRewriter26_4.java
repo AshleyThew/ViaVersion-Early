@@ -39,6 +39,9 @@ public final class ComponentRewriter26_4 extends NBTComponentRewriter<Clientboun
             return;
         }
 
+        // The empty sound event was removed, such as from instruments, jukebox songs and consume effects
+        BlockItemPacketRewriter26_4.replaceEmptySounds(componentsTag, false);
+
         final NumberTag damage = TagUtil.getNamespacedNumberTag(componentsTag, "damage");
         if (damage == null || TagUtil.containsNamespaced(componentsTag, "unbreakable")) {
             return;

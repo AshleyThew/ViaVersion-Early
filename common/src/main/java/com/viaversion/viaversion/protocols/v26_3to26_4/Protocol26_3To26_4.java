@@ -66,6 +66,8 @@ import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.BlockPacketRewri
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.ComponentRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.EntityPacketRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.ParticleRewriter26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.RegistryDataRewriter26_4;
+import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.TagRewriter26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.storage.CompressionOptionsHandler;
 import com.viaversion.viaversion.protocols.v26_3to26_4.storage.ProtocolStorables26_4;
 import com.viaversion.viaversion.rewriter.ParticleRewriter;
@@ -93,14 +95,17 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     public static final MappingData26_4 MAPPINGS = new MappingData26_4();
     private static final byte ENCRYPTION_OPTION = 1;
     private static final byte COMPRESSION_OPTION = 2;
+    private static final int POIS_DEBUG_SUBSCRIPTION = 8;
+    private static final int TEST_INSTANCE_POI_TYPE = 19;
+    private static final int LIGHTNING_ROD_POI_TYPE = 20;
     private final EntityPacketRewriter26_4 entityRewriter = new EntityPacketRewriter26_4(this);
     private final BlockItemPacketRewriter26_4 itemRewriter = new BlockItemPacketRewriter26_4(this);
     private final BlockPacketRewriter26_4 blockRewriter = new BlockPacketRewriter26_4(this);
     private final ParticleRewriter<ClientboundPacket26_3> particleRewriter = new ParticleRewriter26_4(this);
-    private final TagRewriter<ClientboundPacket26_3> tagRewriter = new TagRewriter<>(this);
+    private final TagRewriter<ClientboundPacket26_3> tagRewriter = new TagRewriter26_4(this);
     private final NBTComponentRewriter<ClientboundPacket26_3> componentRewriter = new ComponentRewriter26_4(this);
     private final RecipeDisplayRewriter<ClientboundPacket26_3> recipeRewriter = new RecipeDisplayRewriter26_3<>(this);
-    private final RegistryDataRewriter registryDataRewriter = new RegistryDataRewriter(this);
+    private final RegistryDataRewriter registryDataRewriter = new RegistryDataRewriter26_4(this);
     private final SoundRewriter<ClientboundPacket26_3> soundRewriter = new SoundRewriter<>(this);
 
     public Protocol26_3To26_4() {
@@ -115,6 +120,17 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
         registerClientbound(ClientboundConfigurationPackets26_3.TRANSFER, this::handleTransfer);
 
         blockRewriter.registerChunksBiomes(ClientboundPackets26_3.CHUNKS_BIOMES);
+
+        // Two point of interest types swapped places
+        registerClientbound(ClientboundPackets26_3.DEBUG_BLOCK_VALUE, wrapper -> {
+            wrapper.passthrough(Types.BLOCK_POSITION1_14);
+            final int subscription = wrapper.passthrough(Types.VAR_INT);
+            if (subscription == POIS_DEBUG_SUBSCRIPTION && wrapper.passthrough(Types.BOOLEAN)) {
+                wrapper.passthrough(Types.BLOCK_POSITION1_14);
+                final int poiType = wrapper.read(Types.VAR_INT);
+                wrapper.write(Types.VAR_INT, poiType == TEST_INSTANCE_POI_TYPE ? LIGHTNING_ROD_POI_TYPE : poiType == LIGHTNING_ROD_POI_TYPE ? TEST_INSTANCE_POI_TYPE : poiType);
+            }
+        });
 
         final CommandRewriter1_19_4<ClientboundPacket26_3> commandRewriter = new CommandRewriter1_19_4<>(this) {
             @Override

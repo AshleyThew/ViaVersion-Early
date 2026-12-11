@@ -18,9 +18,13 @@
 package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
 
 import com.viaversion.nbt.tag.CompoundTag;
+import com.viaversion.nbt.tag.ListTag;
+import com.viaversion.nbt.tag.StringTag;
+import com.viaversion.nbt.tag.Tag;
 import com.viaversion.nbt.tag.IntTag;
 import com.viaversion.nbt.tag.NumberTag;
 import com.viaversion.viaversion.api.connection.UserConnection;
+import com.viaversion.viaversion.api.data.item.ItemHasher;
 import com.viaversion.viaversion.api.minecraft.BlockPosition;
 import com.viaversion.viaversion.api.minecraft.Holder;
 import com.viaversion.viaversion.api.minecraft.SoundEvent;
@@ -32,6 +36,7 @@ import com.viaversion.viaversion.api.minecraft.item.Item;
 import com.viaversion.viaversion.api.minecraft.item.data.Equippable;
 import com.viaversion.viaversion.api.minecraft.item.data.TooltipDisplay;
 import com.viaversion.viaversion.api.minecraft.item.data.consumable.Consumable1_21_2;
+import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
 import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.codec.hash.HashFunction;
 import com.viaversion.viaversion.codec.hash.HashOps;
@@ -46,16 +51,22 @@ import com.viaversion.viaversion.rewriter.StructuredItemRewriter;
 import com.viaversion.viaversion.util.Key;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.IntSortedSets;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<ClientboundPacket26_3, ServerboundPacket26_3, Protocol26_3To26_4> {
 
-    private static final Holder<SoundEvent> EMPTY_SOUND = Holder.of(new SoundEvent("minecraft:intentionally_empty", null));
+    private static final String EMPTY_SOUND_ID = "minecraft:intentionally_empty";
+    private static final Holder<SoundEvent> EMPTY_SOUND = Holder.of(new SoundEvent(EMPTY_SOUND_ID, null));
     private static final TooltipDisplay UNSPLIT_TOOLTIP_DISPLAY = new TooltipDisplay(false, false, IntSortedSets.EMPTY_SET);
     private static final int UNSPLIT_TOOLTIP_DISPLAY_HASH = hashUnsplitTooltipDisplay();
     private static final int DISPENSER_LAUNCH_EVENT = 1002;
     private static final int FIREWORK_SHOOT_EVENT = 1004;
+    private static final int EXTINGUISH_FIRE_EVENT = 1009;
+    private static final int SILENT_DESTROY_BLOCK_EVENT = 2014;
+    private static final int BRUSH_BLOCK_COMPLETE_EVENT = 3008;
     private static final int WIND_CHARGE_SHOOT_EVENT = 1051;
     private static final int BLOCKS_SOUND_SOURCE = 4;
     private static final int NEUTRAL_SOUND_SOURCE = 6;
@@ -70,6 +81,11 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
             wrapper.resetReader();
 
             final int id = wrapper.read(Types.INT);
+            if (id == EXTINGUISH_FIRE_EVENT) {
+                handleExtinguishFire(wrapper);
+                return;
+            }
+
             final String sound;
             final int source;
             final float volume;
@@ -91,6 +107,11 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
                 pitch = 0.4F / (ThreadLocalRandom.current().nextFloat() * 0.4F + 0.8F);
             } else {
                 wrapper.write(Types.INT, id);
+                if (id == SILENT_DESTROY_BLOCK_EVENT || id == BRUSH_BLOCK_COMPLETE_EVENT) {
+                    // The shared handler only remaps the block state of the block break event
+                    wrapper.passthrough(Types.BLOCK_POSITION1_14);
+                    wrapper.write(Types.INT, protocol.getMappingData().getNewBlockStateId(wrapper.read(Types.INT)));
+                }
                 return;
             }
 
@@ -99,6 +120,28 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
             wrapper.read(Types.BOOLEAN); // Global
 
             // Map removed level events to their normal sounds
+            writeSound(wrapper, position, sound, source, volume, pitch);
+        });
+    }
+
+    private void handleExtinguishFire(final PacketWrapper wrapper) {
+        final BlockPosition position = wrapper.read(Types.BLOCK_POSITION1_14);
+        final int data = wrapper.read(Types.INT);
+        final boolean global = wrapper.read(Types.BOOLEAN);
+        if (data != 1) {
+            wrapper.write(Types.INT, EXTINGUISH_FIRE_EVENT);
+            wrapper.write(Types.BLOCK_POSITION1_14, position);
+            wrapper.write(Types.INT, data);
+            wrapper.write(Types.BOOLEAN, global);
+            return;
+        }
+
+        // Only the plain fire extinguish sound is left as a level event
+        final ThreadLocalRandom random = ThreadLocalRandom.current();
+        writeSound(wrapper, position, "entity.generic.extinguish_fire", BLOCKS_SOUND_SOURCE, 0.7F, 1.6F + (random.nextFloat() - random.nextFloat()) * 0.4F);
+    }
+
+    private void writeSound(final PacketWrapper wrapper, final BlockPosition position, final String sound, final int source, final float volume, final float pitch) {
             wrapper.setPacketType(ClientboundPackets26_4.SOUND);
             wrapper.write(Types.SOUND_EVENT, Holder.of(protocol.getMappingData().getFullSoundMappings().mappedId(sound)));
             wrapper.write(Types.VAR_INT, source);
@@ -108,7 +151,13 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
             wrapper.write(Types.FLOAT, volume);
             wrapper.write(Types.FLOAT, pitch);
             wrapper.write(Types.LONG, ThreadLocalRandom.current().nextLong()); // Seed
-        });
+    }
+
+    @Override
+    protected void handleRewritablesToClient(final UserConnection connection, final StructuredDataContainer container, @Nullable final ItemHasher itemHasher) {
+        // Before sound ids are remapped, which would turn the unmapped empty sound into an unknown inline one
+        upgradeData(container);
+        super.handleRewritablesToClient(connection, container, itemHasher);
     }
 
     @Override
@@ -121,7 +170,6 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
     protected void handleItemDataComponentsToClient(final UserConnection connection, final Item item, final StructuredDataContainer container) {
         // Item templates such as advancement icons and item particles are top level items
         handleInvalidDamage(item);
-        upgradeData(container);
 
         // Don't wrap lines
         final TooltipDisplay tooltipDisplay = container.get(StructuredDataKey.TOOLTIP_DISPLAY26_4);
@@ -218,25 +266,39 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
     }
 
     private static boolean isEmptySound(@Nullable final Holder<SoundEvent> sound) {
-        return sound != null && sound.isDirect() && Key.equals(sound.value().identifier(), "intentionally_empty");
+        if (sound == null) {
+            return false;
+        }
+        if (sound.isDirect()) {
+            return Key.equals(sound.value().identifier(), "intentionally_empty");
+        }
+        // Registered sound as the server sends it, not yet remapped
+        return sound.id() == Protocol26_3To26_4.MAPPINGS.getFullSoundMappings().id(EMPTY_SOUND_ID);
+    }
+
+    private static Holder<SoundEvent> registeredEmptySound() {
+        // The registered empty sound, as the server refers to it, so the stored item equals the server's own
+        final int id = Protocol26_3To26_4.MAPPINGS.getFullSoundMappings().id(EMPTY_SOUND_ID);
+        return id != -1 ? Holder.of(id) : EMPTY_SOUND;
     }
 
     public static void downgradeData(final StructuredDataContainer container) {
+        final Holder<SoundEvent> emptySound = registeredEmptySound();
         container.remove(StructuredDataKey.DISPENSE_BEHAVIOR);
         container.replaceKey(StructuredDataKey.TOOLTIP_DISPLAY26_4, StructuredDataKey.TOOLTIP_DISPLAY1_21_5);
         container.replace(StructuredDataKey.CONSUMABLE26_4, StructuredDataKey.CONSUMABLE26_3, consumable -> {
             if (consumable.sound() != null) {
                 return consumable;
             }
-            return new Consumable1_21_2(consumable.consumeSeconds(), consumable.animationType(), EMPTY_SOUND, consumable.hasConsumeParticles(), consumable.consumeEffects());
+            return new Consumable1_21_2(consumable.consumeSeconds(), consumable.animationType(), emptySound, consumable.hasConsumeParticles(), consumable.consumeEffects());
         });
         container.replace(StructuredDataKey.EQUIPPABLE26_4, StructuredDataKey.EQUIPPABLE1_21_6, equippable -> {
             if (equippable.soundEvent() != null && equippable.shearingSound() != null) {
                 return equippable;
             }
-            return new Equippable(equippable.equipmentSlot(), equippable.soundEvent() != null ? equippable.soundEvent() : EMPTY_SOUND, equippable.model(),
+            return new Equippable(equippable.equipmentSlot(), equippable.soundEvent() != null ? equippable.soundEvent() : emptySound, equippable.model(),
                 equippable.cameraOverlay(), equippable.allowedEntities(), equippable.dispensable(), equippable.swappable(), equippable.damageOnHurt(),
-                equippable.equipOnInteract(), equippable.canBeSheared(), equippable.shearingSound() != null ? equippable.shearingSound() : EMPTY_SOUND);
+                equippable.equipOnInteract(), equippable.canBeSheared(), equippable.shearingSound() != null ? equippable.shearingSound() : emptySound);
         });
     }
 
@@ -246,5 +308,76 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
         if (removeBackupTag(customData, "damage") instanceof final NumberTag damage) {
             container.set(StructuredDataKey.DAMAGE, damage.asInt());
         }
+    }
+
+    /**
+     * Replaces references to the removed empty sound event in NBT data, such as registry entries and item components in text.
+     * They are either left out where the sound is optional, or turned into an inline sound event of the same name, which
+     * the client accepts and plays nothing for.
+     *
+     * @param tag            tag to update in place
+     * @param removeOptional whether every sound in the tag is optional and can be left out
+     */
+    public static void replaceEmptySounds(final Tag tag, final boolean removeOptional) {
+        if (tag instanceof final CompoundTag compoundTag) {
+            final Iterator<Map.Entry<String, Tag>> iterator = compoundTag.entrySet().iterator();
+            while (iterator.hasNext()) {
+                final Map.Entry<String, Tag> entry = iterator.next();
+                if (entry.getKey().equals("sound_id")) {
+                    continue; // Name of an inline sound event
+                }
+
+                final Tag value = entry.getValue();
+                if (isEmptySound(value)) {
+                    if (removeOptional) {
+                        iterator.remove();
+                    } else if (value instanceof StringTag) {
+                        entry.setValue(inlineEmptySound());
+                    }
+                } else if (value instanceof final ListTag<?> listTag && listTag.getElementType() == StringTag.class && containsEmptySound(listTag)) {
+                    // Lists of references can only hold inline sound events alongside it if they all are
+                    final ListTag<CompoundTag> inlineSounds = new ListTag<>(CompoundTag.class);
+                    for (final Tag element : listTag) {
+                        final CompoundTag inlineSound = new CompoundTag();
+                        inlineSound.putString("sound_id", ((StringTag) element).getValue());
+                        inlineSounds.add(inlineSound);
+                    }
+                    entry.setValue(inlineSounds);
+                } else {
+                    replaceEmptySounds(value, removeOptional);
+                }
+            }
+        } else if (tag instanceof final ListTag<?> listTag) {
+            for (final Tag element : listTag) {
+                replaceEmptySounds(element, removeOptional);
+            }
+        }
+    }
+
+    private static boolean containsEmptySound(final ListTag<?> listTag) {
+        for (final Tag element : listTag) {
+            if (isEmptySound(element)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isEmptySound(final Tag tag) {
+        if (tag instanceof final StringTag stringTag) {
+            return isEmptySound(stringTag.getValue());
+        }
+        return tag instanceof final CompoundTag compoundTag && compoundTag.get("sound_id") instanceof final StringTag soundId && isEmptySound(soundId.getValue());
+    }
+
+    private static boolean isEmptySound(final String identifier) {
+        // Not Key#equals, which rejects tag references and other values that are no identifiers
+        return identifier.equals(EMPTY_SOUND_ID) || identifier.equals(Key.stripMinecraftNamespace(EMPTY_SOUND_ID));
+    }
+
+    private static CompoundTag inlineEmptySound() {
+        final CompoundTag sound = new CompoundTag();
+        sound.putString("sound_id", EMPTY_SOUND_ID);
+        return sound;
     }
 }
