@@ -107,6 +107,7 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
     private boolean emulateNegativeJumpBoost;
     private boolean ignore1_20_5To1_21_4ClickItems;
     private boolean emulate26_3BiomeZoom;
+    private boolean translateOnlineModeLogin;
     private boolean sendPlayerDetails;
     private boolean sendServerDetails;
 
@@ -189,6 +190,7 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
         emulateNegativeJumpBoost = getBoolean("emulate-negative-jump-boost", true);
         ignore1_20_5To1_21_4ClickItems = getBoolean("ignore-1_20_5-1_21_4-click-items", true);
         emulate26_3BiomeZoom = getBoolean("emulate-26_3-biome-zoom", false);
+        translateOnlineModeLogin = getBoolean("translate-online-mode-login", true);
         sendPlayerDetails = getBoolean("send-player-details", true);
         sendServerDetails = getBoolean("send-server-details", true);
         packetTrackerConfig = loadRateLimitConfig(getSection("packet-limiter"), "%pps", 1);
@@ -692,6 +694,16 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
     @Override
     public boolean emulate26_3BiomeZoom() {
         return emulate26_3BiomeZoom;
+    }
+
+    /**
+     * Returns whether 26.4+ clients may join older online mode servers through the platform's session authentication provider.
+     * Kept from the fork's earlier builds, not part of the API so ViaVersion's API stays the same as upstream's.
+     *
+     * @return whether online mode logins of 26.4+ clients on older servers are translated
+     */
+    public boolean translateOnlineModeLogin() {
+        return translateOnlineModeLogin;
     }
 
     @Override

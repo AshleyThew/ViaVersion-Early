@@ -39,6 +39,7 @@ import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.api.type.types.misc.ParticleType;
 import com.viaversion.viaversion.api.type.types.version.Types1_20_5;
 import com.viaversion.viaversion.api.type.types.version.VersionedTypes;
+import com.viaversion.viaversion.configuration.AbstractViaConfig;
 import com.viaversion.viaversion.connection.ProtocolStorablesBase;
 import com.viaversion.viaversion.protocols.base.ClientboundLoginPackets;
 import com.viaversion.viaversion.protocols.base.ServerboundHandshakePackets;
@@ -346,7 +347,7 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
                 return;
             }
 
-            if (shouldAuthenticate && !Via.getManager().getProviders().get(SessionAuthenticationProvider.class).isSupported()) {
+            if (shouldAuthenticate && (!translateOnlineModeLogin() || !Via.getManager().getProviders().get(SessionAuthenticationProvider.class).isSupported())) {
                 wrapper.setPacketType(ClientboundLoginPackets.LOGIN_DISCONNECT);
                 wrapper.write(Types.COMPONENT, ComponentUtil.plainToJson("This server does not support online mode logins of 26.4+ clients"));
                 return;
@@ -409,6 +410,10 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
         final PacketWrapper applyOptions = wrapper.create(ClientboundLoginPackets.APPLY_OPTIONS);
         applyOptions.write(Types.BYTE, ENCRYPTION_OPTION);
         applyOptions.send(Protocol26_3To26_4.class);
+    }
+
+    private static boolean translateOnlineModeLogin() {
+        return !(Via.getConfig() instanceof final AbstractViaConfig config) || config.translateOnlineModeLogin();
     }
 
     private static void disconnect(final UserConnection user, final String reason) {

@@ -26,7 +26,8 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
-import java.lang.reflect.RecordComponent;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -77,7 +78,8 @@ public final class BukkitSessionAuthenticationProvider implements SessionAuthent
                     field.set(server, wrap(field.getType(), field.get(server)));
                     return;
                 }
-                if (field.getType().isRecord() && sessionServiceComponent(field.getType()) != null) {
+                // Not Class#isRecord, which also needs the record attribute that remapping might not keep
+                if (Record.class.isAssignableFrom(field.getType()) && sessionServiceComponent(field.getType()) != null) {
                     // Part of the services record
                     field.setAccessible(true);
                     field.set(server, wrapRecord(field.get(server)));
@@ -89,20 +91,54 @@ public final class BukkitSessionAuthenticationProvider implements SessionAuthent
     }
 
     private Object wrapRecord(final Object services) throws ReflectiveOperationException {
+        // Read through the fields, which are declared in component order: on remapped (Spigot mapped) servers the accessors
+        // are not named after their components, so RecordComponent#getAccessor returns null there
         final Class<?> sessionServiceClass = sessionServiceComponent(services.getClass());
-        final RecordComponent[] components = services.getClass().getRecordComponents();
-        final Class<?>[] types = new Class<?>[components.length];
-        final Object[] values = new Object[components.length];
-        for (int i = 0; i < components.length; i++) {
-            final Method accessor = components[i].getAccessor();
-            accessor.setAccessible(true);
-            types[i] = components[i].getType();
-            values[i] = types[i] == sessionServiceClass ? wrap(sessionServiceClass, accessor.invoke(services)) : accessor.invoke(services);
+        final List<Field> fields = instanceFields(services.getClass());
+        final Class<?>[] types = new Class<?>[fields.size()];
+        final Object[] values = new Object[fields.size()];
+        for (int i = 0; i < types.length; i++) {
+            final Field field = fields.get(i);
+            field.setAccessible(true);
+            types[i] = field.getType();
+            values[i] = types[i] == sessionServiceClass ? wrap(sessionServiceClass, field.get(services)) : field.get(services);
         }
 
-        final Constructor<?> constructor = services.getClass().getDeclaredConstructor(types);
+        final Constructor<?> constructor = canonicalConstructor(services.getClass(), types);
         constructor.setAccessible(true);
         return constructor.newInstance(values);
+    }
+
+    private static Constructor<?> canonicalConstructor(final Class<?> type, final Class<?>[] types) throws NoSuchMethodException {
+        try {
+            return type.getDeclaredConstructor(types);
+        } catch (final NoSuchMethodException e) {
+            // Fall back to any constructor taking the field values in order
+            for (final Constructor<?> constructor : type.getDeclaredConstructors()) {
+                final Class<?>[] parameterTypes = constructor.getParameterTypes();
+                if (parameterTypes.length != types.length) {
+                    continue;
+                }
+                boolean matches = true;
+                for (int i = 0; i < types.length && matches; i++) {
+                    matches = parameterTypes[i].isAssignableFrom(types[i]);
+                }
+                if (matches) {
+                    return constructor;
+                }
+            }
+            throw e;
+        }
+    }
+
+    private static List<Field> instanceFields(final Class<?> type) {
+        final List<Field> fields = new ArrayList<>();
+        for (final Field field : type.getDeclaredFields()) {
+            if (!Modifier.isStatic(field.getModifiers())) {
+                fields.add(field);
+            }
+        }
+        return fields;
     }
 
     private Object wrap(final Class<?> sessionServiceClass, final Object sessionService) {
@@ -125,9 +161,9 @@ public final class BukkitSessionAuthenticationProvider implements SessionAuthent
     }
 
     private static Class<?> sessionServiceComponent(final Class<?> recordClass) {
-        for (final RecordComponent component : recordClass.getRecordComponents()) {
-            if (SESSION_SERVICE_CLASSES.contains(component.getType().getName())) {
-                return component.getType();
+        for (final Field field : instanceFields(recordClass)) {
+            if (SESSION_SERVICE_CLASSES.contains(field.getType().getName())) {
+                return field.getType();
             }
         }
         return null;
