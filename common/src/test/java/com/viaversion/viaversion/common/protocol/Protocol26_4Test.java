@@ -134,6 +134,37 @@ class Protocol26_4Test extends PlatformTestBase {
         Assertions.assertEquals(0, out.readableBytes());
     }
 
+    @Test
+    void testBiomeUpdatesResendChangedNeighboursOnce() {
+        final TestConnection connection = connection();
+        final EntityTracker tracker = protocol().getEntityRewriter().tracker(connection);
+        tracker.setCurrentWorldSectionHeight(2);
+        tracker.setCurrentMinY(0);
+        tracker.setBiomesSent(8);
+        final ProtocolStorables26_4 storables = connection.storables(protocol());
+        for (int chunkZ = -1; chunkZ <= 1; chunkZ++) {
+            for (int chunkX = -1; chunkX <= 1; chunkX++) {
+                storables.setBiomeCells(chunkX, chunkZ, new DataPalette[]{biomeCells(-1, 0), biomeCells(-1, 0)});
+            }
+        }
+        final EmbeddedChannel channel = (EmbeddedChannel) connection.getChannel();
+
+        // A cell no neighbour reads only changes the chunk itself
+        Assertions.assertEquals(List.of(new ChunkPosition(0, 0)), biomeChunks(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.CHUNKS_BIOMES, chunksBiomes(1 << 4 | 1 << 2 | 1, 2))));
+        channel.runPendingTasks();
+        Assertions.assertTrue(connection.sentToClient.isEmpty());
+
+        // Cells along the border change the neighbours reading them, sent once after the packets queued so far
+        Assertions.assertEquals(List.of(new ChunkPosition(0, 0)), biomeChunks(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.CHUNKS_BIOMES, chunksBiomes(3 << 2 | 3, 2))));
+        Assertions.assertEquals(List.of(new ChunkPosition(0, 0)), biomeChunks(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.CHUNKS_BIOMES, chunksBiomes(3, 3))));
+        Assertions.assertTrue(connection.sentToClient.isEmpty());
+        Assertions.assertNotNull(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.FORGET_LEVEL_CHUNK, buf -> Types.CHUNK_POSITION.write(buf, new ChunkPosition(1, 1))));
+        channel.runPendingTasks();
+        Assertions.assertEquals(1, connection.sentToClient.size());
+        Assertions.assertEquals(List.of(new ChunkPosition(1, 0), new ChunkPosition(0, 1), new ChunkPosition(0, -1), new ChunkPosition(1, -1)),
+            biomeChunks(connection.sentToClient.get(0)));
+    }
+
     private static Consumer<ByteBuf> chunksBiomes(final int cell, final int biome) {
         return buf -> {
             Types.VAR_INT.writePrimitive(buf, 1);

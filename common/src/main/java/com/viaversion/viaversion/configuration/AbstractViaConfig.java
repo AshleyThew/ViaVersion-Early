@@ -106,8 +106,8 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
     private boolean validate1_8EntityStatusBits;
     private boolean emulateNegativeJumpBoost;
     private boolean ignore1_20_5To1_21_4ClickItems;
-    private boolean emulate26_3BiomeZoom;
-    private boolean translateOnlineModeLogin;
+    private boolean emulate26_3BiomeZoom = true;
+    private boolean translateOnlineModeLogin = true;
     private boolean sendPlayerDetails;
     private boolean sendServerDetails;
 
@@ -189,7 +189,7 @@ public class AbstractViaConfig extends Config implements ViaVersionConfig {
         validate1_8EntityStatusBits = getBoolean("validate-1_8-entity-status-bits", true);
         emulateNegativeJumpBoost = getBoolean("emulate-negative-jump-boost", true);
         ignore1_20_5To1_21_4ClickItems = getBoolean("ignore-1_20_5-1_21_4-click-items", true);
-        emulate26_3BiomeZoom = getBoolean("emulate-26_3-biome-zoom", false);
+        emulate26_3BiomeZoom = getBoolean("emulate-26_3-biome-zoom", true);
         translateOnlineModeLogin = getBoolean("translate-online-mode-login", true);
         sendPlayerDetails = getBoolean("send-player-details", true);
         sendServerDetails = getBoolean("send-server-details", true);

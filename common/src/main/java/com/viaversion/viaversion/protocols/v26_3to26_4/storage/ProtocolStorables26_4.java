@@ -17,8 +17,13 @@
  */
 package com.viaversion.viaversion.protocols.v26_3to26_4.storage;
 
+import com.viaversion.viaversion.api.minecraft.chunks.DataPalette;
 import com.viaversion.viaversion.connection.ProtocolStorablesBase;
 import com.viaversion.viaversion.protocols.v26_3to26_4.crypto.SessionKeys26_4;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.security.KeyPair;
 import java.security.PublicKey;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -30,6 +35,8 @@ public final class ProtocolStorables26_4 extends ProtocolStorablesBase {
     private SessionKeys26_4 sessionKeys;
     private byte[] pendingEncryptedSecretKey;
     private byte[] pendingEncryptedChallenge;
+    private final Long2ObjectMap<DataPalette[]> biomeCells = new Long2ObjectOpenHashMap<>();
+    private final LongSet pendingBiomeChunks = new LongLinkedOpenHashSet();
     private long biomeZoomSeed;
     private int selectedSlot;
     private boolean usingOffHand;
@@ -124,5 +131,61 @@ public final class ProtocolStorables26_4 extends ProtocolStorablesBase {
      * @param challenge          challenge of the server's request
      */
     public record KeyExchange(KeyPair keyPair, long salt, boolean shouldAuthenticate, String serverId, PublicKey serverKey, byte[] challenge) {
+    }
+
+    public DataPalette @Nullable [] biomeCells(final int chunkX, final int chunkZ) {
+        return biomeCells.get(chunkKey(chunkX, chunkZ));
+    }
+
+    public void setBiomeCells(final int chunkX, final int chunkZ, final DataPalette[] cells) {
+        biomeCells.put(chunkKey(chunkX, chunkZ), cells);
+    }
+
+    public void removeBiomeCells(final int chunkX, final int chunkZ) {
+        biomeCells.remove(chunkKey(chunkX, chunkZ));
+    }
+
+    public void clearBiomeCells() {
+        biomeCells.clear();
+    }
+
+    /**
+     * Marks the block biomes of a loaded chunk to be sent again, once for any number of changes until they are.
+     *
+     * @param chunkX chunk x
+     * @param chunkZ chunk z
+     * @return whether no other chunk was waiting, so sending them has to be scheduled
+     */
+    public boolean addPendingBiomeChunk(final int chunkX, final int chunkZ) {
+        final boolean first = pendingBiomeChunks.isEmpty();
+        pendingBiomeChunks.add(chunkKey(chunkX, chunkZ));
+        return first;
+    }
+
+    /**
+     * Removes a chunk from the ones waiting for their block biomes to be sent again, as they are being sent already.
+     *
+     * @param chunkX chunk x
+     * @param chunkZ chunk z
+     */
+    public void removePendingBiomeChunk(final int chunkX, final int chunkZ) {
+        if (!pendingBiomeChunks.isEmpty()) {
+            pendingBiomeChunks.remove(chunkKey(chunkX, chunkZ));
+        }
+    }
+
+    /**
+     * Returns and forgets the chunks waiting for their block biomes to be sent again.
+     *
+     * @return chunk keys, x in the lower and z in the upper 32 bits
+     */
+    public long[] takePendingBiomeChunks() {
+        final long[] chunks = pendingBiomeChunks.toLongArray();
+        pendingBiomeChunks.clear();
+        return chunks;
+    }
+
+    private static long chunkKey(final int chunkX, final int chunkZ) {
+        return (long) chunkX & 0xFFFFFFFFL | ((long) chunkZ & 0xFFFFFFFFL) << 32;
     }
 }

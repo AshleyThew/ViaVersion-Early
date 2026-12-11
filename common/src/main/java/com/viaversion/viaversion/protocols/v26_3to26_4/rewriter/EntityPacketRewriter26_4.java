@@ -190,6 +190,7 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
         final long seed = wrapper.read(Types.LONG);
         final ProtocolStorables26_4 storables = wrapper.user().storables(protocol);
         storables.setBiomeZoomSeed(seed);
+        storables.clearBiomeCells();
     }
 
     private void handleVecDelta(final PacketWrapper wrapper) {
