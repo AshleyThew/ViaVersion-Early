@@ -119,6 +119,8 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
 
     @Override
     protected void handleItemDataComponentsToClient(final UserConnection connection, final Item item, final StructuredDataContainer container) {
+        // Item templates such as advancement icons and item particles are top level items
+        handleInvalidDamage(item);
         upgradeData(container);
 
         // Don't wrap lines
