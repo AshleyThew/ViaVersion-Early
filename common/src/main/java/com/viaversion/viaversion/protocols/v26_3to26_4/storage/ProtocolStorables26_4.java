@@ -30,8 +30,6 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 
 public final class ProtocolStorables26_4 extends ProtocolStorablesBase {
 
-    public static final int OFF_HAND_SLOT = 40;
-
     private String username;
     private KeyExchange keyExchange;
     private SessionKeys26_4 sessionKeys;
@@ -40,13 +38,6 @@ public final class ProtocolStorables26_4 extends ProtocolStorablesBase {
     private final Long2ObjectMap<DataPalette[]> biomeCells = new Long2ObjectOpenHashMap<>();
     private final LongSet pendingBiomeChunks = new LongLinkedOpenHashSet();
     private long biomeZoomSeed;
-    private int selectedSlot;
-    private boolean usingOffHand;
-    private boolean usedItemReleases = true;
-    private int knownHeldItems;
-    private int releasingHeldItems;
-    private int containerId = -1;
-    private int containerSize;
 
     public long biomeZoomSeed() {
         return biomeZoomSeed;
@@ -54,130 +45,6 @@ public final class ProtocolStorables26_4 extends ProtocolStorablesBase {
 
     public void setBiomeZoomSeed(final long biomeZoomSeed) {
         this.biomeZoomSeed = biomeZoomSeed;
-    }
-
-    /**
-     * Returns the hotbar slot the player has selected, as last set by either side.
-     *
-     * @return selected hotbar slot
-     */
-    public int selectedSlot() {
-        return selectedSlot;
-    }
-
-    public void setSelectedSlot(final int selectedSlot) {
-        this.selectedSlot = selectedSlot;
-    }
-
-    /**
-     * Returns whether the item the player last started using is in the off hand.
-     *
-     * @return whether the last used item is in the off hand
-     */
-    public boolean usingOffHand() {
-        return usingOffHand;
-    }
-
-    public void setUsingOffHand(final boolean usingOffHand) {
-        this.usingOffHand = usingOffHand;
-    }
-
-    /**
-     * Returns whether the item the player last started using may do something when released, or is not known.
-     *
-     * @return whether the last used item may have release effects
-     */
-    public boolean usedItemReleases() {
-        return usedItemReleases;
-    }
-
-    public void setUsedItemReleases(final boolean usedItemReleases) {
-        this.usedItemReleases = usedItemReleases;
-    }
-
-    /**
-     * Returns whether the item in a hotbar slot (0-8) or the off hand (40) is known and has no release effects.
-     *
-     * @param slot inventory slot
-     * @return whether the item is known not to do anything when released
-     */
-    public boolean heldItemKnownNotReleasing(final int slot) {
-        final int bit = heldItemBit(slot);
-        return bit != 0 && (knownHeldItems & bit) != 0 && (releasingHeldItems & bit) == 0;
-    }
-
-    /**
-     * Sets whether the item in an inventory slot has release effects, ignoring slots outside the hotbar and off hand.
-     *
-     * @param slot     inventory slot, 0-8 for the hotbar and 40 for the off hand
-     * @param releases whether the item has release effects
-     */
-    public void setHeldItem(final int slot, final boolean releases) {
-        final int bit = heldItemBit(slot);
-        knownHeldItems |= bit;
-        if (releases) {
-            releasingHeldItems |= bit;
-        } else {
-            releasingHeldItems &= ~bit;
-        }
-    }
-
-    public void forgetHeldItems() {
-        knownHeldItems = 0;
-    }
-
-    public void swapHeldItemWithOffHand() {
-        final int heldBit = heldItemBit(selectedSlot);
-        final int offHandBit = heldItemBit(OFF_HAND_SLOT);
-        if (heldBit == 0) {
-            return;
-        }
-
-        final int known = knownHeldItems;
-        final int releasing = releasingHeldItems;
-        knownHeldItems = swapBits(known, heldBit, offHandBit);
-        releasingHeldItems = swapBits(releasing, heldBit, offHandBit);
-    }
-
-    private static int swapBits(final int value, final int first, final int second) {
-        int swapped = value & ~(first | second);
-        if ((value & first) != 0) {
-            swapped |= second;
-        }
-        if ((value & second) != 0) {
-            swapped |= first;
-        }
-        return swapped;
-    }
-
-    private static int heldItemBit(final int slot) {
-        if (slot >= 0 && slot < 9) {
-            return 1 << slot;
-        }
-        return slot == OFF_HAND_SLOT ? 1 << 9 : 0;
-    }
-
-    /**
-     * Returns the id of the open container other than the player inventory, -1 if none is known.
-     *
-     * @return open container id
-     */
-    public int containerId() {
-        return containerId;
-    }
-
-    /**
-     * Returns the number of slots of the open container, player inventory slots included.
-     *
-     * @return slot count
-     */
-    public int containerSize() {
-        return containerSize;
-    }
-
-    public void setContainer(final int containerId, final int containerSize) {
-        this.containerId = containerId;
-        this.containerSize = containerSize;
     }
 
     public @Nullable String username() {

@@ -17,15 +17,11 @@
  */
 package com.viaversion.viaversion.protocols.v26_3to26_4.rewriter;
 
-import com.viaversion.viaversion.api.data.FullMappings;
 import com.viaversion.viaversion.api.data.entity.TrackedEntity;
 import com.viaversion.viaversion.api.minecraft.entities.EntityType;
 import com.viaversion.viaversion.api.minecraft.entities.EntityTypes26_4;
 import com.viaversion.viaversion.api.minecraft.entitydata.types.EntityDataTypes26_3;
-import com.viaversion.viaversion.api.minecraft.item.Item;
-import com.viaversion.viaversion.api.minecraft.item.ItemBase;
 import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
-import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
@@ -34,23 +30,11 @@ import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.storage.HeadYawStorage;
 import com.viaversion.viaversion.protocols.v26_3to26_4.storage.ProtocolStorables26_4;
 import com.viaversion.viaversion.rewriter.EntityRewriter;
-import org.checkerframework.checker.nullness.qual.Nullable;
 
 public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPacket26_3, Protocol26_3To26_4> {
 
     private static final int ENTITY_PATHS_SUBSCRIPTION_ID = 5;
-    private static final int RELEASE_USE_ITEM_ACTION = 6;
     private static final int CANCEL_USE_ITEM_ACTION = 7;
-    private static final int SWAP_ITEM_WITH_OFFHAND_ACTION = 8;
-    private static final int OFF_HAND = 1;
-    private static final int HOTBAR_SLOTS = 9;
-    private static final int CARRIED_ITEM_CONTAINER = -1;
-    private static final int INVENTORY_MENU = 0;
-    private static final int INVENTORY_MENU_HOTBAR = 36;
-    private static final int INVENTORY_MENU_OFF_HAND = 45;
-    private static final int PLAYER_INVENTORY_SLOTS = 36;
-    private static final String[] RELEASING_ITEMS = {"minecraft:bow", "minecraft:crossbow", "minecraft:trident"};
-    private ReleasingItems releasingItems;
 
     public EntityPacketRewriter26_4(final Protocol26_3To26_4 protocol) {
         super(protocol);
@@ -89,63 +73,11 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
             wrapper.passthrough(Types.VAR_INT); // Gamemode
             wrapper.passthrough(Types.OPTIONAL_VAR_INT); // Previous gamemode
             wrapper.read(Types.BOOLEAN); // Debug
-
-            // Possibly another server behind a proxy, it sends the inventory again
-            final ProtocolStorables26_4 storables = storables(wrapper);
-            storables.forgetHeldItems();
-            storables.setContainer(-1, 0);
         });
-
-        // Keep track of what cancelling the use of an item needs
-        protocol.appendClientbound(ClientboundPackets26_3.SET_HELD_SLOT, wrapper -> {
-            final int slot = wrapper.passthrough(Types.VAR_INT);
-            storables(wrapper).setSelectedSlot(slot);
-        });
-        protocol.appendServerbound(ServerboundPackets26_3.SET_CARRIED_ITEM, wrapper -> {
-            final short slot = wrapper.passthrough(Types.SHORT);
-            storables(wrapper).setSelectedSlot(slot);
-        });
-        protocol.appendServerbound(ServerboundPackets26_3.USE_ITEM, wrapper -> {
-            final int hand = wrapper.passthrough(Types.VAR_INT);
-            final ProtocolStorables26_4 storables = storables(wrapper);
-            storables.setUsingOffHand(hand == OFF_HAND);
-            storables.setUsedItemReleases(!storables.heldItemKnownNotReleasing(hand == OFF_HAND ? ProtocolStorables26_4.OFF_HAND_SLOT : storables.selectedSlot()));
-        });
-        registerHeldItemTracking();
 
         protocol.registerServerbound(ServerboundPackets26_3.PLAYER_ACTION, wrapper -> {
             final int action = wrapper.read(Types.VAR_INT);
-            if (action != CANCEL_USE_ITEM_ACTION) {
-                if (action == SWAP_ITEM_WITH_OFFHAND_ACTION) {
-                    storables(wrapper).swapHeldItemWithOffHand();
-                }
-                wrapper.write(Types.VAR_INT, action > CANCEL_USE_ITEM_ACTION ? action - 1 : action);
-                return;
-            }
-
-            // Sent when pausing the game, the server only stops using the item. Dropping it leaves older servers using it,
-            // and releasing it only stops using items that do nothing when released, which is all but bows, crossbows and tridents
-            final ProtocolStorables26_4 storables = storables(wrapper);
-            if (!storables.usedItemReleases()) {
-                wrapper.write(Types.VAR_INT, RELEASE_USE_ITEM_ACTION);
-                return;
-            }
-
-            // 1.16 and newer servers stop using an item in the main hand when the selected slot changes, so select another one and back.
-            // Nothing else stops the use of the others without side effects, it goes on until released
-            if (storables.usingOffHand() || wrapper.user().getProtocolInfo().serverProtocolVersion().olderThan(ProtocolVersion.v1_16)) {
-                wrapper.cancel();
-                return;
-            }
-
-            final int slot = storables.selectedSlot();
-            final PacketWrapper selectOther = wrapper.create(ServerboundPackets26_3.SET_CARRIED_ITEM);
-            selectOther.write(Types.SHORT, (short) ((slot + 1) % HOTBAR_SLOTS));
-            selectOther.sendToServer(Protocol26_3To26_4.class);
-
-            wrapper.clearPacket();
-            wrapper.setPacketType(ServerboundPackets26_3.SET_CARRIED_ITEM);
-            wrapper.write(Types.SHORT, (short) slot);
+            wrapper.write(Types.VAR_INT, action >= CANCEL_USE_ITEM_ACTION ? action - 1 : action); // Cancel use item to release use item
         });
 
         protocol.registerClientbound(ClientboundPackets26_3.MOVE_ENTITY_POS, this::handleVecDelta);
@@ -197,130 +129,6 @@ public final class EntityPacketRewriter26_4 extends EntityRewriter<ClientboundPa
                 wrapper.write(Types.VAR_INT, 0); // Stuck countdown
             }
         });
-    }
-
-    /**
-     * Tracks whether the items in the hotbar and off hand do something when released, for cancelling their use.
-     */
-    private void registerHeldItemTracking() {
-        protocol.appendClientbound(ClientboundPackets26_3.CONTAINER_SET_CONTENT, wrapper -> {
-            if (wrapper.isCancelled()) {
-                return;
-            }
-
-            final int containerId = wrapper.get(Types.VAR_INT, 0);
-            final Item[] items = wrapper.get(protocol.mappedTypes().itemArray(), 0);
-            final ProtocolStorables26_4 storables = storables(wrapper);
-            if (containerId != INVENTORY_MENU) {
-                storables.setContainer(containerId, items.length);
-            }
-            for (int slot = 0; slot < items.length; slot++) {
-                setHeldItem(storables, containerId, slot, items[slot], true);
-            }
-        });
-        protocol.appendClientbound(ClientboundPackets26_3.CONTAINER_SET_SLOT, wrapper -> {
-            if (wrapper.isCancelled()) {
-                return;
-            }
-
-            final int containerId = wrapper.get(Types.VAR_INT, 0);
-            if (containerId == CARRIED_ITEM_CONTAINER) {
-                return;
-            }
-
-            final short slot = wrapper.get(Types.SHORT, 0);
-            setHeldItem(storables(wrapper), containerId, slot, wrapper.get(protocol.mappedTypes().item(), 0), true);
-        });
-        protocol.appendClientbound(ClientboundPackets26_3.SET_PLAYER_INVENTORY, wrapper -> {
-            if (wrapper.isCancelled()) {
-                return;
-            }
-
-            final int slot = wrapper.get(Types.VAR_INT, 0);
-            final Item item = wrapper.get(protocol.mappedTypes().item(), 0);
-            storables(wrapper).setHeldItem(slot, item != null && releasesOnUse(item.identifier(), true));
-        });
-        protocol.appendClientbound(ClientboundPackets26_3.OPEN_SCREEN, wrapper -> storables(wrapper).setContainer(wrapper.get(Types.VAR_INT, 0), 0));
-        protocol.appendClientbound(ClientboundPackets26_3.CONTAINER_CLOSE, wrapper -> storables(wrapper).setContainer(-1, 0));
-        protocol.appendServerbound(ServerboundPackets26_3.CONTAINER_CLOSE, wrapper -> storables(wrapper).setContainer(-1, 0));
-
-        // Changes the client makes itself
-        protocol.appendServerbound(ServerboundPackets26_3.CONTAINER_CLICK, wrapper -> {
-            if (wrapper.isCancelled()) {
-                return;
-            }
-
-            final int containerId = wrapper.get(Types.VAR_INT, 0);
-            final int changedSlots = wrapper.get(Types.VAR_INT, 3);
-            final ProtocolStorables26_4 storables = storables(wrapper);
-            for (int i = 0; i < changedSlots; i++) {
-                setHeldItem(storables, containerId, wrapper.get(Types.SHORT, i + 1), wrapper.get(Types.HASHED_ITEM, i), false);
-            }
-        });
-        protocol.appendServerbound(ServerboundPackets26_3.SET_CREATIVE_MODE_SLOT, wrapper -> {
-            if (wrapper.isCancelled()) {
-                // Not in creative mode
-                return;
-            }
-
-            final short slot = wrapper.get(Types.SHORT, 0);
-            setHeldItem(storables(wrapper), INVENTORY_MENU, slot, wrapper.get(protocol.types().lengthPrefixedItem(), 0), false);
-        });
-    }
-
-    private void setHeldItem(final ProtocolStorables26_4 storables, final int containerId, final int slot, final @Nullable ItemBase item, final boolean mapped) {
-        final int inventorySlot;
-        if (containerId == INVENTORY_MENU) {
-            if (slot >= INVENTORY_MENU_HOTBAR && slot < INVENTORY_MENU_HOTBAR + HOTBAR_SLOTS) {
-                inventorySlot = slot - INVENTORY_MENU_HOTBAR;
-            } else if (slot == INVENTORY_MENU_OFF_HAND) {
-                inventorySlot = ProtocolStorables26_4.OFF_HAND_SLOT;
-            } else {
-                return;
-            }
-        } else if (containerId == storables.containerId() && storables.containerSize() != 0) {
-            // Other menus end with the player inventory, the hotbar last, unless they have no player inventory at all
-            final int size = storables.containerSize();
-            if (size <= PLAYER_INVENTORY_SLOTS || slot < size - HOTBAR_SLOTS || slot >= size) {
-                return;
-            }
-            inventorySlot = slot - (size - HOTBAR_SLOTS);
-        } else {
-            // Unknown layout, the hotbar might have changed
-            storables.forgetHeldItems();
-            return;
-        }
-        storables.setHeldItem(inventorySlot, item != null && item.amount() > 0 && releasesOnUse(item.identifier(), mapped));
-    }
-
-    private boolean releasesOnUse(final int id, final boolean mapped) {
-        ReleasingItems items = releasingItems;
-        if (items == null) {
-            final FullMappings mappings = protocol.getMappingData().getFullItemMappings();
-            final int[] ids = new int[RELEASING_ITEMS.length];
-            final int[] mappedIds = new int[RELEASING_ITEMS.length];
-            for (int i = 0; i < RELEASING_ITEMS.length; i++) {
-                ids[i] = mappings.id(RELEASING_ITEMS[i]);
-                mappedIds[i] = mappings.mappedId(RELEASING_ITEMS[i]);
-            }
-            items = releasingItems = new ReleasingItems(ids, mappedIds);
-        }
-        for (final int releasingId : mapped ? items.mappedIds() : items.ids()) {
-            if (id == releasingId) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Ids of the items that do something when released, in the server's and the client's numbering.
-     */
-    private record ReleasingItems(int[] ids, int[] mappedIds) {
-    }
-
-    private ProtocolStorables26_4 storables(final PacketWrapper wrapper) {
-        return wrapper.user().storables(protocol);
     }
 
     private void storeHeadYaw(final PacketWrapper wrapper, final int entityId, final byte headYaw) {

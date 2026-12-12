@@ -36,9 +36,7 @@ import com.viaversion.viaversion.protocols.v26_3to26_4.storage.ProtocolStorables
 import com.viaversion.viaversion.api.data.ParticleMappings;
 import com.viaversion.viaversion.api.minecraft.Holder;
 import com.viaversion.viaversion.api.minecraft.Particle;
-import com.viaversion.viaversion.api.minecraft.item.HashedStructuredItem;
 import com.viaversion.viaversion.api.minecraft.item.Item;
-import com.viaversion.viaversion.api.minecraft.item.StructuredItem;
 import com.viaversion.viaversion.api.minecraft.SoundEvent;
 import com.viaversion.viaversion.api.protocol.packet.Direction;
 import com.viaversion.viaversion.api.protocol.packet.PacketType;
@@ -197,214 +195,18 @@ class Protocol26_4Test extends PlatformTestBase {
     }
 
     @Test
-    void testCancelUseItemInMainHand() {
-        final TestConnection connection = connection();
-        Assertions.assertNotNull(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.SET_HELD_SLOT, buf -> Types.VAR_INT.writePrimitive(buf, 8)));
-        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.USE_ITEM, useItem(0)));
-
-        final ByteBuf out = transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(7));
-        Assertions.assertNotNull(out);
-
-        // Another slot, then back to the selected one
-        Assertions.assertEquals(1, connection.sentToServer.size());
-        final ByteBuf selectOther = connection.sentToServer.get(0);
-        Assertions.assertEquals(ServerboundPackets26_3.SET_CARRIED_ITEM.getId(), Types.VAR_INT.readPrimitive(selectOther));
-        Assertions.assertEquals(0, selectOther.readShort());
-        Assertions.assertEquals(0, selectOther.readableBytes());
-
-        Assertions.assertEquals(ServerboundPackets26_3.SET_CARRIED_ITEM.getId(), Types.VAR_INT.readPrimitive(out));
-        Assertions.assertEquals(8, out.readShort());
-        Assertions.assertEquals(0, out.readableBytes());
-
-        // The slot the client selects itself counts as well
-        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.SET_CARRIED_ITEM, buf -> buf.writeShort(3)));
-        final ByteBuf second = transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(7));
-        Assertions.assertNotNull(second);
-        Types.VAR_INT.readPrimitive(second);
-        Assertions.assertEquals(3, second.readShort());
-        Assertions.assertEquals(4, connection.sentToServer.get(1).skipBytes(1).readShort());
-    }
-
-    @Test
-    void testCancelUseItemInOffHand() {
-        final TestConnection connection = connection();
-        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.USE_ITEM, useItem(1)));
-        Assertions.assertNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(7)));
-        Assertions.assertTrue(connection.sentToServer.isEmpty());
-    }
-
-    @Test
-    void testCancelUseItemWithoutReleaseEffects() {
-        // Releasing stops using these without doing anything else, in either hand
-        final TestConnection connection = connection();
-        inventoryContent(connection, 0, slots(36, "golden_apple", 37, "bow", 45, "shield"));
-        assertCancelReleases(connection, 0);
-        assertCancelReleases(connection, 1);
-
-        // Also on servers where switching slots does not stop using the item
-        final TestConnection oldServer = connection(ProtocolVersion.v1_8);
-        inventoryContent(oldServer, 0, slots(36, "iron_sword"));
-        assertCancelReleases(oldServer, 0);
-    }
-
-    @Test
-    void testCancelUseItemWithReleaseEffects() {
-        // Bows, crossbows and tridents would fire, load or be thrown: switch slots in the main hand, nothing in the off hand
-        for (final String item : new String[]{"bow", "crossbow", "trident"}) {
-            final TestConnection connection = connection();
-            inventoryContent(connection, 0, slots(36, item, 45, item));
-            assertCancelSwitchesSlots(connection, 0);
-            assertCancelDropped(connection, 1);
+    void testCancelUseItem() {
+        // Cancel becomes release, the actions after it move down by one
+        for (final int[] action : new int[][]{{7, 6}, {8, 7}}) {
+            final ByteBuf out = transform(connection(), Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(action[0]));
+            Assertions.assertNotNull(out);
+            Assertions.assertEquals(ServerboundPackets26_3.PLAYER_ACTION.getId(), Types.VAR_INT.readPrimitive(out));
+            Assertions.assertEquals(action[1], Types.VAR_INT.readPrimitive(out));
+            Assertions.assertEquals(0L, out.readLong());
+            Assertions.assertEquals(0, out.readByte());
+            Assertions.assertEquals(5, Types.VAR_INT.readPrimitive(out));
+            Assertions.assertEquals(0, out.readableBytes());
         }
-
-        // Switching slots does not stop using an item on servers older than 1.16
-        final TestConnection oldServer = connection(ProtocolVersion.v1_15_2);
-        inventoryContent(oldServer, 0, slots(36, "bow"));
-        assertCancelDropped(oldServer, 0);
-        Assertions.assertTrue(oldServer.sentToServer.isEmpty());
-    }
-
-    @Test
-    void testCancelUseItemFollowsHeldItems() {
-        final TestConnection connection = connection();
-        inventoryContent(connection, 0, slots(36, "golden_apple", 45, "bow"));
-
-        // Swapping hands
-        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(8)));
-        assertCancelSwitchesSlots(connection, 0);
-        assertCancelReleases(connection, 1);
-
-        // Slots the server sets
-        Assertions.assertNotNull(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.CONTAINER_SET_SLOT, buf -> {
-            Types.VAR_INT.writePrimitive(buf, 0);
-            Types.VAR_INT.writePrimitive(buf, 1);
-            buf.writeShort(36);
-            protocol().types().item().write(buf, item("cooked_beef"));
-        }));
-        assertCancelReleases(connection, 0);
-
-        // The item on the cursor is not in the hotbar
-        Assertions.assertNotNull(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.CONTAINER_SET_SLOT, buf -> {
-            Types.VAR_INT.writePrimitive(buf, -1);
-            Types.VAR_INT.writePrimitive(buf, 1);
-            buf.writeShort(-1);
-            protocol().types().item().write(buf, item("bow"));
-        }));
-        assertCancelReleases(connection, 0);
-
-        // Slots of the player inventory
-        Assertions.assertNotNull(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.SET_PLAYER_INVENTORY, buf -> {
-            Types.VAR_INT.writePrimitive(buf, 0);
-            protocol().types().item().write(buf, item("trident"));
-        }));
-        assertCancelSwitchesSlots(connection, 0);
-
-        // Creative inventory, ignored outside creative mode
-        Assertions.assertNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.SET_CREATIVE_MODE_SLOT, buf -> {
-            buf.writeShort(45);
-            protocol().mappedTypes().lengthPrefixedItem().write(buf, mappedItem("cooked_beef"));
-        }));
-        assertCancelSwitchesSlots(connection, 0);
-        assertCancelReleases(connection, 1);
-        protocol().getEntityRewriter().tracker(connection).setInstaBuild(true);
-        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.SET_CREATIVE_MODE_SLOT, buf -> {
-            buf.writeShort(45);
-            protocol().mappedTypes().lengthPrefixedItem().write(buf, mappedItem("bow"));
-        }));
-        assertCancelDropped(connection, 1);
-
-        // Clicks in another menu, which ends with the player inventory
-        inventoryContent(connection, 3, slots(27 + 27, "bow", 27 + 30, "potion"));
-        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.CONTAINER_CLICK, containerClick(3, 27 + 27, "honey_bottle")));
-        assertCancelReleases(connection, 0);
-
-        // A menu whose layout is not known
-        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.CONTAINER_CLICK, containerClick(7, 60, "apple")));
-        assertCancelSwitchesSlots(connection, 0);
-    }
-
-    private static Map<Integer, String> slots(final Object... slotsAndItems) {
-        final Map<Integer, String> slots = new java.util.HashMap<>();
-        for (int i = 0; i < slotsAndItems.length; i += 2) {
-            slots.put((Integer) slotsAndItems[i], (String) slotsAndItems[i + 1]);
-        }
-        return slots;
-    }
-
-    private static void inventoryContent(final TestConnection connection, final int containerId, final Map<Integer, String> items) {
-        final int size = containerId == 0 ? 46 : 27 + 36;
-        Assertions.assertNotNull(transform(connection, Direction.CLIENTBOUND, ClientboundPackets26_3.CONTAINER_SET_CONTENT, buf -> {
-            Types.VAR_INT.writePrimitive(buf, containerId);
-            Types.VAR_INT.writePrimitive(buf, 1); // State id
-            final Item[] content = new Item[size];
-            for (int slot = 0; slot < size; slot++) {
-                final String identifier = items.get(slot);
-                content[slot] = identifier != null ? item(identifier) : StructuredItem.empty();
-            }
-            protocol().types().itemArray().write(buf, content);
-            protocol().types().item().write(buf, StructuredItem.empty());
-        }));
-    }
-
-    private static Consumer<ByteBuf> containerClick(final int containerId, final int slot, final String identifier) {
-        return buf -> {
-            Types.VAR_INT.writePrimitive(buf, containerId);
-            Types.VAR_INT.writePrimitive(buf, 1); // State id
-            buf.writeShort(slot);
-            buf.writeByte(0); // Button
-            Types.VAR_INT.writePrimitive(buf, 0); // Pickup
-            Types.VAR_INT.writePrimitive(buf, 1); // Changed slots
-            buf.writeShort(slot);
-            Types.HASHED_ITEM.write(buf, new HashedStructuredItem(Protocol26_3To26_4.MAPPINGS.getFullItemMappings().mappedId("minecraft:" + identifier), 1));
-            Types.HASHED_ITEM.write(buf, HashedStructuredItem.empty()); // Carried
-        };
-    }
-
-    private static Item item(final String identifier) {
-        final int id = Protocol26_3To26_4.MAPPINGS.getFullItemMappings().id("minecraft:" + identifier);
-        Assertions.assertNotEquals(-1, id, identifier);
-        final StructuredItem item = new StructuredItem(id, 1);
-        item.dataContainer().setIdLookup(protocol(), false);
-        return item;
-    }
-
-    private static Item mappedItem(final String identifier) {
-        final int id = Protocol26_3To26_4.MAPPINGS.getFullItemMappings().mappedId("minecraft:" + identifier);
-        Assertions.assertNotEquals(-1, id, identifier);
-        final StructuredItem item = new StructuredItem(id, 1);
-        item.dataContainer().setIdLookup(protocol(), true);
-        return item;
-    }
-
-    private static void assertCancelReleases(final TestConnection connection, final int hand) {
-        final int sent = connection.sentToServer.size();
-        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.USE_ITEM, useItem(hand)));
-        final ByteBuf out = transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(7));
-        Assertions.assertNotNull(out, "cancel in hand " + hand);
-        Assertions.assertEquals(ServerboundPackets26_3.PLAYER_ACTION.getId(), Types.VAR_INT.readPrimitive(out));
-        Assertions.assertEquals(6, Types.VAR_INT.readPrimitive(out), "release in hand " + hand);
-        Assertions.assertEquals(0L, out.readLong());
-        Assertions.assertEquals(0, out.readByte());
-        Assertions.assertEquals(5, Types.VAR_INT.readPrimitive(out));
-        Assertions.assertEquals(0, out.readableBytes());
-        Assertions.assertEquals(sent, connection.sentToServer.size());
-    }
-
-    private static void assertCancelSwitchesSlots(final TestConnection connection, final int hand) {
-        final int sent = connection.sentToServer.size();
-        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.USE_ITEM, useItem(hand)));
-        final ByteBuf out = transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(7));
-        Assertions.assertNotNull(out);
-        Assertions.assertEquals(ServerboundPackets26_3.SET_CARRIED_ITEM.getId(), Types.VAR_INT.readPrimitive(out));
-        Assertions.assertEquals(0, out.readShort());
-        Assertions.assertEquals(sent + 1, connection.sentToServer.size());
-    }
-
-    private static void assertCancelDropped(final TestConnection connection, final int hand) {
-        final int sent = connection.sentToServer.size();
-        Assertions.assertNotNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.USE_ITEM, useItem(hand)));
-        Assertions.assertNull(transform(connection, Direction.SERVERBOUND, ServerboundPackets26_3.PLAYER_ACTION, playerAction(7)));
-        Assertions.assertEquals(sent, connection.sentToServer.size());
     }
 
     @Test
@@ -718,15 +520,6 @@ class Protocol26_4Test extends PlatformTestBase {
         Assertions.assertEquals(8, Types.VAR_INT.readPrimitive(out));
         Assertions.assertFalse(out.readBoolean());
         Assertions.assertEquals(0, out.readableBytes());
-    }
-
-    private static Consumer<ByteBuf> useItem(final int hand) {
-        return buf -> {
-            Types.VAR_INT.writePrimitive(buf, hand);
-            Types.VAR_INT.writePrimitive(buf, 1); // Sequence
-            buf.writeFloat(0F);
-            buf.writeFloat(0F);
-        };
     }
 
     private static Consumer<ByteBuf> playerAction(final int action) {
