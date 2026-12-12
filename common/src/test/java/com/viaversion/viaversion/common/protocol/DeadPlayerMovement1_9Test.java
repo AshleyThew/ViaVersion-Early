@@ -54,7 +54,6 @@ class DeadPlayerMovement1_9Test extends PlatformTestBase {
         assertMovementPasses(connection, true);
 
         Assertions.assertTrue(passes(connection, Direction.CLIENTBOUND, ClientboundPackets1_8.SET_HEALTH, health(0)));
-        Assertions.assertTrue(connection.get(MovementTracker.class).isDead());
 
         // Movement during the death animation goes through (four packets per call), also after a repeated health update
         for (int i = 0; i < DEATH_ANIMATION_TICKS / 4; i++) {
@@ -73,7 +72,6 @@ class DeadPlayerMovement1_9Test extends PlatformTestBase {
             buf.writeByte(0); // Game mode
             Types.STRING.write(buf, "default");
         }));
-        Assertions.assertFalse(connection.get(MovementTracker.class).isDead());
         assertMovementPasses(connection, true);
 
         // A second death gets the full death animation again
@@ -103,7 +101,6 @@ class DeadPlayerMovement1_9Test extends PlatformTestBase {
         exhaustDeathAnimation(connection);
         assertMovementPasses(connection, false);
         passes(connection, Direction.CLIENTBOUND, ClientboundPackets1_8.SET_HEALTH, health(20));
-        Assertions.assertFalse(connection.get(MovementTracker.class).isDead());
         assertMovementPasses(connection, true);
 
         // State is per connection
@@ -111,7 +108,6 @@ class DeadPlayerMovement1_9Test extends PlatformTestBase {
         exhaustDeathAnimation(connection);
         final UserConnectionImpl other = connection();
         assertMovementPasses(other, true);
-        Assertions.assertFalse(other.get(MovementTracker.class).isDead());
     }
 
     @Test
@@ -130,7 +126,6 @@ class DeadPlayerMovement1_9Test extends PlatformTestBase {
             Types.STRING.write(buf, "default");
             buf.writeBoolean(false); // Reduced debug info
         }));
-        Assertions.assertFalse(connection.get(MovementTracker.class).isDead());
         assertMovementPasses(connection, true);
     }
 

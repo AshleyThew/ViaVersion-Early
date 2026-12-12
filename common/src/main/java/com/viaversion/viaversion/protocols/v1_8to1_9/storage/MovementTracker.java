@@ -56,13 +56,6 @@ public class MovementTracker implements StorableObject {
         this.ground = ground;
     }
 
-    /**
-     * Whether the player has died and not respawned yet.
-     */
-    public boolean isDead() {
-        return deathMovementPackets != -1;
-    }
-
     public void setDead(boolean dead) {
         if (!dead) {
             this.deathMovementPackets = -1;
@@ -71,23 +64,14 @@ public class MovementTracker implements StorableObject {
         }
     }
 
-    /**
-     * Counts a movement packet about to be sent to the server and returns whether it should be sent.
-     * <p>
-     * After dying, a 1.8 client keeps sending movement during the 20 ticks of its death animation, so the body still moves
-     * with knockback, and then stops. A 1.8 server advances the player's death animation once per accepted movement packet,
-     * marks the player dead after 20, and from then on would answer further movement with position corrections.
-     *
-     * @return false once the movement of the death animation has been sent
-     */
     public boolean countMovement() {
-        if (deathMovementPackets == -1) {
+        if (this.deathMovementPackets == -1) {
             return true;
         }
-        if (deathMovementPackets >= DEATH_MOVEMENT_PACKETS) {
-            return false;
+        if (this.deathMovementPackets < DEATH_MOVEMENT_PACKETS) {
+            this.deathMovementPackets++;
+            return true;
         }
-        deathMovementPackets++;
-        return true;
+        return false;
     }
 }
