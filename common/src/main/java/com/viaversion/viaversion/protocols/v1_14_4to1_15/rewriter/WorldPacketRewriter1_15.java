@@ -24,7 +24,6 @@ import com.viaversion.viaversion.api.type.types.chunk.ChunkType1_14;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkType1_15;
 import com.viaversion.viaversion.protocols.v1_14_3to1_14_4.packet.ClientboundPackets1_14_4;
 import com.viaversion.viaversion.protocols.v1_14_4to1_15.Protocol1_14_4To1_15;
-import com.viaversion.viaversion.protocols.v1_14_4to1_15.storage.BiomeColumnsStorage;
 
 public final class WorldPacketRewriter1_15 {
 
@@ -33,7 +32,7 @@ public final class WorldPacketRewriter1_15 {
             if (chunk.isFullChunk()) {
                 int[] biomeData = chunk.getBiomeData();
                 int[] newBiomeData = new int[1024];
-                if (biomeData != null) {
+                if (biomeData != null && connection.getProtocolInfo().protocolVersion().olderThan(ProtocolVersion.v26_4)) {
                     // Now in 4x4x4 areas - take the biome of each "middle"
                     for (int i = 0; i < 4; ++i) {
                         for (int j = 0; j < 4; ++j) {
@@ -47,24 +46,14 @@ public final class WorldPacketRewriter1_15 {
                     for (int i = 1; i < 64; ++i) {
                         System.arraycopy(newBiomeData, 0, newBiomeData, i * 16, 16);
                     }
-
-                    // 26.4 clients have biomes per block again
-                    if (biomeData.length == 256 && connection.getProtocolInfo().protocolVersion().newerThanOrEqualTo(ProtocolVersion.v26_4)) {
-                        BiomeColumnsStorage storage = connection.get(BiomeColumnsStorage.class);
-                        if (storage == null) {
-                            storage = new BiomeColumnsStorage();
-                            connection.put(storage);
-                        }
-                        storage.add(chunk.getX(), chunk.getZ(), biomeData);
-                    }
+                } else if (biomeData != null) {
+                    // 26.4: pass through original layout, we can have a biome per column again
+                    System.arraycopy(biomeData, 0, newBiomeData, 0, chunk.getBiomeData().length);
                 }
 
                 chunk.setBiomeData(newBiomeData);
             }
         });
-
-        // Columns of chunks that did not get to the client before joining a server are not needed anymore
-        protocol.appendClientbound(ClientboundPackets1_14_4.LOGIN, wrapper -> wrapper.user().remove(BiomeColumnsStorage.class));
 
         protocol.replaceClientbound(ClientboundPackets1_14_4.LEVEL_PARTICLES, new PacketHandlers() {
             @Override

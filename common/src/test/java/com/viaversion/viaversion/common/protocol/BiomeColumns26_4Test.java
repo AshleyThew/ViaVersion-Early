@@ -27,24 +27,22 @@ import com.viaversion.viaversion.api.minecraft.chunks.ChunkSection;
 import com.viaversion.viaversion.api.minecraft.chunks.ChunkSectionImpl;
 import com.viaversion.viaversion.api.minecraft.chunks.DataPalette;
 import com.viaversion.viaversion.api.minecraft.chunks.DataPaletteImpl;
-import com.viaversion.viaversion.api.minecraft.chunks.PaletteType;
 import com.viaversion.viaversion.api.minecraft.chunks.Heightmap;
+import com.viaversion.viaversion.api.minecraft.chunks.PaletteType;
 import com.viaversion.viaversion.api.protocol.packet.Direction;
 import com.viaversion.viaversion.api.protocol.packet.State;
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
-import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkType1_14;
+import com.viaversion.viaversion.api.type.types.chunk.ChunkType1_15;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkType26_1;
 import com.viaversion.viaversion.common.PlatformTestBase;
 import com.viaversion.viaversion.configuration.AbstractViaConfig;
 import com.viaversion.viaversion.protocol.packet.PacketWrapperImpl;
 import com.viaversion.viaversion.protocols.v1_14_3to1_14_4.packet.ClientboundPackets1_14_4;
 import com.viaversion.viaversion.protocols.v1_14_4to1_15.Protocol1_14_4To1_15;
-import com.viaversion.viaversion.protocols.v1_14_4to1_15.storage.BiomeColumnsStorage;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
 import com.viaversion.viaversion.util.MathUtil;
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -56,26 +54,28 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 /**
- * Biomes of servers older than 1.15 keep their block columns for 26.4 clients.
+ * Biomes of servers older than 1.15 keep their block columns for 26.4 clients. The 1.15 conversion passes the columns through
+ * in the first 256 entries of the biome array for 26.4 clients, and 26.4 spreads them over every section.
  */
 class BiomeColumns26_4Test extends PlatformTestBase {
 
-    private static final int SECTIONS = 3;
+    // The height of every world on servers before 1.15
+    private static final int SECTIONS = 16;
     private static final int BIOMES = 40;
 
     @Test
     void test1_15ConversionKeepsColumnsFor26_4Clients() throws Exception {
         final int[] columns = columns(0);
-        final Protocol26_4Test.TestConnection connection = Protocol26_4Test.connection(ProtocolVersion.v1_8);
-        final ByteBuf converted = convert1_15(connection, 3, -7, columns);
-        Assertions.assertArrayEquals(columns, BiomeColumnsStorage.take(connection, 3, -7));
-        Assertions.assertTrue(connection.get(BiomeColumnsStorage.class).isEmpty());
+        final int[] converted = convert1_15(connection(ProtocolVersion.v1_8), 3, -7, columns);
+        Assertions.assertArrayEquals(columns, Arrays.copyOf(converted, 256));
 
-        // Unchanged output, nothing kept for older clients
-        final Protocol26_4Test.TestConnection oldClient = Protocol26_4Test.connection(ProtocolVersion.v1_8);
+        // Unchanged output for older clients, the middle column of each cell
+        final Protocol26_4Test.TestConnection oldClient = connection(ProtocolVersion.v1_8);
         oldClient.getProtocolInfo().setProtocolVersion(ProtocolVersion.v26_3);
-        Assertions.assertEquals(ByteBufUtil.hexDump(converted), ByteBufUtil.hexDump(convert1_15(oldClient, 3, -7, columns)));
-        Assertions.assertNull(oldClient.get(BiomeColumnsStorage.class));
+        final int[] cells = convert1_15(oldClient, 3, -7, columns);
+        for (int i = 0; i < cells.length; i++) {
+            Assertions.assertEquals(middle(columns, i & 3, i >> 2 & 3), cells[i], "at " + i);
+        }
     }
 
     @Test
@@ -85,9 +85,7 @@ class BiomeColumns26_4Test extends PlatformTestBase {
             try {
                 final int[] columns = columns(0);
                 final Protocol26_4Test.TestConnection connection = connection(ProtocolVersion.v1_8);
-                convert1_15(connection, 3, -7, columns);
-                final Chunk chunk = convert26_4(connection, chunk(3, -7, columns));
-                Assertions.assertTrue(connection.get(BiomeColumnsStorage.class).isEmpty());
+                final Chunk chunk = convert26_4(connection, chunk(3, -7, convert1_15(connection, 3, -7, columns)));
 
                 final Set<DataPalette> palettes = Collections.newSetFromMap(new IdentityHashMap<>());
                 for (final ChunkSection section : chunk.getSections()) {
@@ -107,28 +105,12 @@ class BiomeColumns26_4Test extends PlatformTestBase {
         final int[] first = columns(0);
         final int[] other = columns(1);
         final int[] second = columns(2);
-        convert1_15(connection, 0, 0, first);
-        convert1_15(connection, 1, 0, other);
-        convert1_15(connection, 0, 0, second);
-        assertColumns(convert26_4(connection, chunk(0, 0, first)), first);
-        assertColumns(convert26_4(connection, chunk(1, 0, other)), other);
-        assertColumns(convert26_4(connection, chunk(0, 0, second)), second);
-        Assertions.assertTrue(connection.get(BiomeColumnsStorage.class).isEmpty());
-
-        // Joining a server forgets what did not get through
-        convert1_15(connection, 0, 0, first);
-        final Protocol1_14_4To1_15 protocol1_15 = Via.getManager().getProtocolManager().getProtocol(Protocol1_14_4To1_15.class);
-        protocol1_15.init(connection);
-        final ByteBuf login = Unpooled.buffer();
-        login.writeInt(1); // Entity id
-        login.writeByte(0); // Gamemode
-        login.writeInt(0); // Dimension
-        login.writeByte(20); // Max players
-        Types.STRING.write(login, "default");
-        Types.VAR_INT.writePrimitive(login, 8); // View distance
-        login.writeBoolean(false); // Reduced debug info
-        protocol1_15.transform(Direction.CLIENTBOUND, State.PLAY, new PacketWrapperImpl(ClientboundPackets1_14_4.LOGIN.getId(), login, connection));
-        Assertions.assertNull(BiomeColumnsStorage.take(connection, 0, 0));
+        final ByteBuf firstChunk = chunk(0, 0, convert1_15(connection, 0, 0, first));
+        final ByteBuf otherChunk = chunk(1, 0, convert1_15(connection, 1, 0, other));
+        final ByteBuf secondChunk = chunk(0, 0, convert1_15(connection, 0, 0, second));
+        assertColumns(convert26_4(connection, firstChunk), first);
+        assertColumns(convert26_4(connection, otherChunk), other);
+        assertColumns(convert26_4(connection, secondChunk), second);
     }
 
     @Test
@@ -136,16 +118,9 @@ class BiomeColumns26_4Test extends PlatformTestBase {
         setEmulate26_3BiomeZoom(false);
         try {
             final Protocol26_4Test.TestConnection connection = connection(ProtocolVersion.v1_8);
-            final int[] dropped = columns(0);
+            convert1_15(connection, 0, 0, columns(0));
             final int[] columns = columns(1);
-            convert1_15(connection, 0, 0, dropped);
-            convert1_15(connection, 0, 0, columns);
-            assertColumns(convert26_4(connection, chunk(0, 0, columns)), columns);
-
-            // Without matching columns the cells are expanded as before
-            convert1_15(connection, 0, 0, dropped);
-            assertCells(convert26_4(connection, chunk(0, 0, columns)), columns);
-            Assertions.assertTrue(connection.get(BiomeColumnsStorage.class).isEmpty());
+            assertColumns(convert26_4(connection, chunk(0, 0, convert1_15(connection, 0, 0, columns))), columns);
         } finally {
             setEmulate26_3BiomeZoom(true);
         }
@@ -156,8 +131,7 @@ class BiomeColumns26_4Test extends PlatformTestBase {
         final int[] columns = new int[256];
         Arrays.fill(columns, 7);
         final Protocol26_4Test.TestConnection connection = connection(ProtocolVersion.v1_12_2);
-        convert1_15(connection, 0, 0, columns);
-        for (final ChunkSection section : convert26_4(connection, chunk(0, 0, columns)).getSections()) {
+        for (final ChunkSection section : convert26_4(connection, chunk(0, 0, convert1_15(connection, 0, 0, columns))).getSections()) {
             final DataPalette biomes = section.palette(PaletteType.BIOMES);
             Assertions.assertEquals(1, biomes.size());
             Assertions.assertEquals(7, biomes.idByIndex(0));
@@ -166,18 +140,15 @@ class BiomeColumns26_4Test extends PlatformTestBase {
 
     @Test
     void testInvalidBiome() throws Exception {
-        // Biome -1 becomes 0, as when converting to 1.18
-        final int[] columns = columns(0);
-        columns[5 << 4 | 9] = -1;
-        columns[6 << 4 | 6] = -1;
+        // Biome -1 becomes 0, as when converting to 1.18. ChunkType1_14 cannot write -1, so it is put in the 1.15 output, which is a plain copy of the columns
         final Protocol26_4Test.TestConnection connection = connection(ProtocolVersion.v1_8);
-        final BiomeColumnsStorage storage = new BiomeColumnsStorage();
-        storage.add(0, 0, columns);
-        connection.put(storage);
-        final int[] expected = columns.clone();
+        final int[] biomeData = convert1_15(connection, 0, 0, columns(0));
+        biomeData[5 << 4 | 9] = -1;
+        biomeData[6 << 4 | 6] = -1;
+        final int[] expected = columns(0);
         expected[5 << 4 | 9] = 0;
         expected[6 << 4 | 6] = 0;
-        assertColumns(convert26_4(connection, chunk(0, 0, expected)), expected);
+        assertColumns(convert26_4(connection, chunk(0, 0, biomeData)), expected);
     }
 
     @Test
@@ -186,17 +157,18 @@ class BiomeColumns26_4Test extends PlatformTestBase {
         try {
             final int[] columns = columns(0);
             final Protocol26_4Test.TestConnection connection = connection(ProtocolVersion.v1_15);
-            final BiomeColumnsStorage storage = new BiomeColumnsStorage();
-            storage.add(1, 2, columns);
-            connection.put(storage);
-            assertCells(convert26_4(connection, chunk(1, 2, columns)), columns);
-            Assertions.assertFalse(storage.isEmpty());
+            final int[] cells = new int[1024];
+            for (int i = 0; i < cells.length; i++) {
+                cells[i] = middle(columns, i & 3, i >> 2 & 3);
+            }
+            assertCells(convert26_4(connection, chunk(1, 2, cells)), columns);
         } finally {
             setEmulate26_3BiomeZoom(true);
         }
     }
 
     private static void assertColumns(final Chunk chunk, final int[] columns) {
+        Assertions.assertEquals(SECTIONS, chunk.getSections().length);
         for (final ChunkSection section : chunk.getSections()) {
             final DataPalette biomes = section.palette(PaletteType.BIOMES);
             for (int y = 0; y < 16; y++) {
@@ -252,34 +224,31 @@ class BiomeColumns26_4Test extends PlatformTestBase {
     }
 
     /**
-     * Sends a 1.14 chunk with the given biome columns through the 1.15 conversion.
+     * Sends a 1.14 chunk with the given biome columns through the 1.15 conversion and returns the 1024 biomes it made.
      */
-    private static ByteBuf convert1_15(final Protocol26_4Test.TestConnection connection, final int chunkX, final int chunkZ, final int[] columns) throws Exception {
+    private static int[] convert1_15(final Protocol26_4Test.TestConnection connection, final int chunkX, final int chunkZ, final int[] columns) throws Exception {
         final ByteBuf in = Unpooled.buffer();
         final Chunk chunk = new BaseChunk(chunkX, chunkZ, true, false, 0, new ChunkSection[16], columns.clone(), new CompoundTag(), new ArrayList<>());
         ChunkType1_14.TYPE.write(in, chunk);
         final PacketWrapperImpl wrapper = new PacketWrapperImpl(ClientboundPackets1_14_4.LEVEL_CHUNK.getId(), in, connection);
         Via.getManager().getProtocolManager().getProtocol(Protocol1_14_4To1_15.class).transform(Direction.CLIENTBOUND, State.PLAY, wrapper);
-        final ByteBuf out = Unpooled.buffer();
-        wrapper.writeToBuffer(out);
-        return out;
+        final int[] biomes = wrapper.get(ChunkType1_15.TYPE, 0).getBiomeData();
+        Assertions.assertEquals(1024, biomes.length);
+        return biomes;
     }
 
     /**
-     * A 26.3 chunk with the biome cells 1.15 makes of the columns.
+     * A 26.3 chunk with the 1024 biomes of 1.15 split into sections of 64, -1 replaced by 0, as the 1.18 conversion does.
      */
-    private static ByteBuf chunk(final int chunkX, final int chunkZ, final int[] columns) {
+    private static ByteBuf chunk(final int chunkX, final int chunkZ, final int[] biomeData) {
         final ChunkSection[] sections = new ChunkSection[SECTIONS];
         for (int i = 0; i < SECTIONS; i++) {
             final ChunkSectionImpl section = new ChunkSectionImpl(false);
             section.palette(PaletteType.BLOCKS).addId(0);
             final DataPaletteImpl cells = new DataPaletteImpl(ChunkSection.BIOME_SIZE);
-            for (int y = 0; y < 4; y++) {
-                for (int z = 0; z < 4; z++) {
-                    for (int x = 0; x < 4; x++) {
-                        cells.setIdAt(cells.index(x, y, z), middle(columns, x, z));
-                    }
-                }
+            for (int j = 0; j < ChunkSection.BIOME_SIZE; j++) {
+                final int biome = biomeData[i * ChunkSection.BIOME_SIZE + j];
+                cells.setIdAt(j, biome != -1 ? biome : 0);
             }
             section.addPalette(PaletteType.BIOMES, cells);
             sections[i] = section;

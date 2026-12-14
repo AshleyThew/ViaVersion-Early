@@ -22,11 +22,7 @@ import com.viaversion.viaversion.api.connection.ProtocolInfo;
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.data.entity.EntityTracker;
 import com.viaversion.viaversion.api.minecraft.ChunkPosition;
-import com.viaversion.viaversion.api.minecraft.chunks.Chunk;
-import com.viaversion.viaversion.api.minecraft.chunks.ChunkSection;
-import com.viaversion.viaversion.api.minecraft.chunks.DataPalette;
-import com.viaversion.viaversion.api.minecraft.chunks.DataPaletteImpl;
-import com.viaversion.viaversion.api.minecraft.chunks.PaletteType;
+import com.viaversion.viaversion.api.minecraft.chunks.*;
 import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
 import com.viaversion.viaversion.api.protocol.packet.State;
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
@@ -36,7 +32,6 @@ import com.viaversion.viaversion.api.type.types.chunk.ChunkBiomesType1_21_5;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkBiomesType26_4;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkType26_1;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkType26_4;
-import com.viaversion.viaversion.protocols.v1_14_4to1_15.storage.BiomeColumnsStorage;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPacket26_3;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
@@ -44,11 +39,12 @@ import com.viaversion.viaversion.protocols.v26_3to26_4.data.BlockBiomes26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPackets26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.storage.ProtocolStorables26_4;
 import com.viaversion.viaversion.rewriter.block.BlockRewriter1_21_5;
+import com.viaversion.viaversion.util.CompactArrayUtil;
 import com.viaversion.viaversion.util.MathUtil;
 import io.netty.channel.Channel;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -60,7 +56,7 @@ import java.util.logging.Level;
  * biome from the cell the 26.3 client would have picked, including cells of neighbouring chunks, so the cells of loaded chunks
  * are kept around and neighbours are sent again when cells they read change.
  * <p>
- * Servers older than 1.15 have a biome per block column. Those are kept from before the 1.15 conversion and used as they are.
+ * Servers older than 1.15 have a biome per block column. The 1.15 conversion passes those through for 26.4 clients, and they are used as they are.
  */
 public final class BlockPacketRewriter26_4 extends BlockRewriter1_21_5<ClientboundPacket26_3> {
 
@@ -78,10 +74,7 @@ public final class BlockPacketRewriter26_4 extends BlockRewriter1_21_5<Clientbou
                 final int size = wrapper.passthrough(Types.VAR_INT);
                 for (int i = 0; i < size; i++) {
                     wrapper.passthrough(Types.CHUNK_POSITION);
-                    final DataPalette[] biomes = wrapper.passthroughAndMap(biomesType, newBiomesType);
-                    for (int j = 0; j < biomes.length; j++) {
-                        biomes[j] = expandBiomes(biomes[j]);
-                    }
+                    expandBiomes(wrapper.passthroughAndMap(biomesType, newBiomesType));
                 }
                 return;
             }
@@ -135,30 +128,25 @@ public final class BlockPacketRewriter26_4 extends BlockRewriter1_21_5<Clientbou
         final Chunk chunk = super.handleChunk1_18(wrapper);
         final ChunkSection[] sections = chunk.getSections();
         final UserConnection connection = wrapper.user();
-        if (connection.getProtocolInfo().serverProtocolVersion().olderThan(ProtocolVersion.v1_15)) {
-            // Columns of packets dropped on the way do not match, skip them
-            int[] columns;
-            do {
-                columns = BiomeColumnsStorage.take(connection, chunk.getX(), chunk.getZ());
-            } while (columns != null && sections.length != 0 && !matchesCells(sections[0].palette(PaletteType.BIOMES), columns));
-            if (columns != null) {
-                setBiomeColumns(sections, columns);
-                return chunk;
-            }
+        final DataPalette[] cells = new DataPalette[sections.length];
+        for (int i = 0; i < sections.length; i++) {
+            cells[i] = sections[i].palette(PaletteType.BIOMES);
         }
 
-        if (!Via.getConfig().emulate26_3BiomeZoom()) {
-            for (final ChunkSection section : sections) {
-                section.addPalette(PaletteType.BIOMES, expandBiomes(section.palette(PaletteType.BIOMES)));
+        final boolean columns = connection.getProtocolInfo().serverProtocolVersion().olderThan(ProtocolVersion.v1_15);
+        if (columns || !Via.getConfig().emulate26_3BiomeZoom()) {
+            if (columns) {
+                expandBiomes1_15(cells);
+            } else {
+                expandBiomes(cells);
+            }
+            for (int i = 0; i < sections.length; i++) {
+                sections[i].addPalette(PaletteType.BIOMES, cells[i]);
             }
             return chunk;
         }
 
         final ProtocolStorables26_4 storables = connection.storables(protocol);
-        final DataPalette[] cells = new DataPalette[sections.length];
-        for (int i = 0; i < sections.length; i++) {
-            cells[i] = sections[i].palette(PaletteType.BIOMES);
-        }
         storables.setBiomeCells(chunk.getX(), chunk.getZ(), cells);
 
         final DataPalette[] blockBiomes = toBlockBiomes(connection, chunk.getX(), chunk.getZ());
@@ -277,81 +265,97 @@ public final class BlockPacketRewriter26_4 extends BlockRewriter1_21_5<Clientbou
         return BlockBiomes26_4.toBlockBiomes(chunks, chunkX, chunkZ, tracker.currentMinY() >> 4, storables.biomeZoomSeed());
     }
 
-    /**
-     * Returns whether the columns belong to the cells, which 1.15 took from the middle column of each.
-     *
-     * @param cells   biome cells of a section
-     * @param columns biome ids indexed by {@code z << 4 | x}
-     * @return whether the columns match the cells
-     */
-    private static boolean matchesCells(final DataPalette cells, final int[] columns) {
-        for (int cellZ = 0; cellZ < 4; cellZ++) {
-            for (int cellX = 0; cellX < 4; cellX++) {
-                final int column = columns[(cellZ << 2 | 2) << 4 | cellX << 2 | 2];
-                if (cells.idAt(cells.index(cellX, 0, cellZ)) != (column != -1 ? column : 0)) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Fills every section with the biomes of the block columns.
-     *
-     * @param sections chunk sections
-     * @param columns  biome ids indexed by {@code z << 4 | x}
-     */
-    private static void setBiomeColumns(final ChunkSection[] sections, final int[] columns) {
-        final IntList ids = new IntArrayList(1);
-        final byte[] paletteIndexes = new byte[columns.length];
-        for (int i = 0; i < columns.length; i++) {
-            // Also catch invalid biomes with id -1, as when converting to 1.18
-            final int id = columns[i] != -1 ? columns[i] : 0;
-            int paletteIndex = ids.indexOf(id);
-            if (paletteIndex == -1) {
-                paletteIndex = ids.size();
-                ids.add(id);
-            }
-            paletteIndexes[i] = (byte) paletteIndex;
-        }
-
-        for (final ChunkSection section : sections) {
-            final DataPaletteImpl biomes = new DataPaletteImpl(ChunkSection.SIZE, ids.size());
-            for (int i = 0; i < ids.size(); i++) {
-                biomes.addId(ids.getInt(i));
-            }
-            if (ids.size() > 1) {
-                for (int y = 0; y < 16; y++) {
-                    for (int column = 0; column < columns.length; column++) {
-                        biomes.setPaletteIndexAt(biomes.index(column & 15, y, column >> 4), paletteIndexes[column] & 0xFF);
-                    }
-                }
-            }
-            section.addPalette(PaletteType.BIOMES, biomes);
-        }
-    }
-
     // Biomes are now sent per block instead of 4x4x4 quarts...
     // Which means 16x the amount of biome data sent whenever it isn't a single value storage!
-    private static DataPalette expandBiomes(final DataPalette biomes) {
-        final int paletteSize = biomes.size();
-        final DataPaletteImpl expanded = new DataPaletteImpl(ChunkSection.SIZE, paletteSize);
-        for (int i = 0; i < paletteSize; i++) {
-            expanded.addId(biomes.idByIndex(i));
-        }
+    private static void expandBiomes(final DataPalette[] biomes) {
+        byte[] indexes = null;
+        for (int section = 0; section < biomes.length; section++) {
+            final DataPalette quarts = biomes[section];
+            final int paletteSize = quarts.size();
+            final DataPaletteImpl expanded = new DataPaletteImpl(ChunkSection.SIZE, paletteSize);
+            for (int i = 0; i < paletteSize; i++) {
+                expanded.addId(quarts.idByIndex(i));
+            }
+            biomes[section] = expanded;
+            if (paletteSize <= 1) {
+                continue;
+            }
 
-        if (paletteSize == 1) {
-            return expanded;
-        }
+            if (indexes == null) {
+                indexes = new byte[ChunkSection.SIZE];
+            }
 
-        for (int y = 0; y < 16; y++) {
-            for (int z = 0; z < 16; z++) {
-                for (int x = 0; x < 16; x++) {
-                    expanded.setPaletteIndexAt(expanded.index(x, y, z), biomes.paletteIndexAt(biomes.index(x >> 2, y >> 2, z >> 2)));
+            // Fill by quarts instead of reading it block by block
+            for (int quartY = 0; quartY < 4; quartY++) {
+                final int layerStart = quartY << 10;
+                for (int quartZ = 0; quartZ < 4; quartZ++) {
+                    final int rowStart = layerStart | quartZ << 6;
+                    for (int quartX = 0; quartX < 4; quartX++) {
+                        final int start = rowStart | quartX << 2;
+                        Arrays.fill(indexes, start, start + 4, (byte) quarts.paletteIndexAt(quarts.index(quartX, quartY, quartZ)));
+                    }
+                    for (int z = 1; z < 4; z++) {
+                        System.arraycopy(indexes, rowStart, indexes, rowStart + (z << 4), 16);
+                    }
+                }
+                for (int y = 1; y < 4; y++) {
+                    System.arraycopy(indexes, layerStart, indexes, layerStart + (y << 8), 256);
                 }
             }
+            setPaletteIndexes(expanded, indexes);
         }
-        return expanded;
+    }
+
+    // <1.15 biomes are one per column, we save the columns in the 1.15 rewriter, so we can expand them here.
+    // This operates on the whole chunk instead of specific sections
+    private static void expandBiomes1_15(final DataPalette[] sections) {
+        // 1.15 rewriter copies 256 entries and the source palettes are 64 entries each
+        final IntArrayList ids = new IntArrayList(4);
+        final byte[] columns = new byte[256];
+        for (int column = 0; column < 256; column++) {
+            final int id = sections[column >> 6].idAt(column & 63);
+            int index = ids.indexOf(id);
+            if (index == -1) {
+                index = ids.size();
+                ids.add(id);
+            }
+            columns[column] = (byte) index;
+        }
+
+        // palettes are identical in each section because 1.14 only has column-wise data, so just replicate them
+        final int size = ids.size();
+        final int bitsPerValue = MathUtil.ceilLog2(size);
+        long[] packed = null;
+        if (size > 1) {
+            final byte[] indexes = new byte[ChunkSection.SIZE];
+            for (int y = 0; y < 16; y++) {
+                System.arraycopy(columns, 0, indexes, y << 8, 256);
+            }
+            packed = pack(indexes, bitsPerValue);
+        }
+
+        for (int i = 0; i < sections.length; i++) {
+            final DataPaletteImpl section = new DataPaletteImpl(ChunkSection.SIZE, size);
+            for (int j = 0; j < size; j++) {
+                section.addId(ids.getInt(j));
+            }
+            if (packed != null) {
+                section.setPaletteIndexes(packed, bitsPerValue, 64 / bitsPerValue);
+            }
+            sections[i] = section;
+        }
+    }
+
+    // Pack immediately to avoid expanding the storage
+    private static void setPaletteIndexes(final DataPaletteImpl palette, final byte[] indexes) {
+        final int bitsPerValue = MathUtil.ceilLog2(palette.size());
+        palette.setPaletteIndexes(pack(indexes, bitsPerValue), bitsPerValue, 64 / bitsPerValue);
+    }
+
+    private static long[] pack(final byte[] indexes, final int bitsPerValue) {
+        final int valuesPerLong = 64 / bitsPerValue;
+        final long[] packed = new long[(ChunkSection.SIZE + valuesPerLong - 1) / valuesPerLong];
+        CompactArrayUtil.packWithPadding(indexes, packed, bitsPerValue);
+        return packed;
     }
 }
