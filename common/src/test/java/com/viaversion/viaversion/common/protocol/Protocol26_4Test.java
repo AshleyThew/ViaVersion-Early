@@ -486,6 +486,32 @@ class Protocol26_4Test extends PlatformTestBase {
     }
 
     @Test
+    void testStatusPingUsesEnteredAddress() {
+        // 26.3 clients pinged the address as entered, 26.4 clients send the resolved one with the entered one in _o
+        Assertions.assertEquals("example.com:25566", handshakeHost("mc.example.net?a=b&_o=example.com%3A25566", 25565, 1));
+        Assertions.assertEquals("mc.example.net:25565", handshakeHost("mc.example.net?_o=example.com%3A25566", 25565, 2));
+        Assertions.assertEquals("mc.example.net:25565", handshakeHost("mc.example.net?_o=example.com", 25565, 1));
+        Assertions.assertEquals("mc.example.net:25565", handshakeHost("mc.example.net?_o=%zz", 25565, 1));
+        Assertions.assertEquals("example.com:25565", handshakeHost("example.com", 25565, 1));
+    }
+
+    private static String handshakeHost(final String host, final int port, final int intent) {
+        final ByteBuf out = transform(connection(), Direction.SERVERBOUND, State.HANDSHAKE, 0, buf -> {
+            Types.VAR_INT.writePrimitive(buf, 778);
+            Types.STRING.write(buf, host);
+            buf.writeShort(port);
+            Types.VAR_INT.writePrimitive(buf, intent);
+        });
+        Assertions.assertNotNull(out);
+        Types.VAR_INT.readPrimitive(out); // Packet id
+        Types.VAR_INT.readPrimitive(out); // Protocol version
+        final String result = Types.STRING.read(out) + ":" + out.readUnsignedShort();
+        Assertions.assertEquals(intent, Types.VAR_INT.readPrimitive(out));
+        Assertions.assertEquals(0, out.readableBytes());
+        return result;
+    }
+
+    @Test
     void testPoiTypes() {
         // test_instance and lightning_rod swapped ids, the rest stays
         for (final int[] poiType : new int[][]{{19, 20}, {20, 19}, {18, 18}}) {

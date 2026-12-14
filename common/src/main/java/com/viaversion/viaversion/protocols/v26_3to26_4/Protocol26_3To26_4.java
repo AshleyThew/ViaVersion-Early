@@ -81,6 +81,8 @@ import com.viaversion.viaversion.util.ComponentUtil;
 import com.viaversion.viaversion.util.Key;
 import com.viaversion.viaversion.util.TagUtil;
 import io.netty.channel.ChannelPipeline;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.MessageDigest;
@@ -96,6 +98,8 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     public static final MappingData26_4 MAPPINGS = new MappingData26_4();
     private static final byte ENCRYPTION_OPTION = 1;
     private static final byte COMPRESSION_OPTION = 2;
+    private static final int STATUS_INTENT = 1;
+    private static final String ORIGIN_ADDRESS_PARAM = "_o=";
     private static final int POIS_DEBUG_SUBSCRIPTION = 8;
     private static final int TEST_INSTANCE_POI_TYPE = 19;
     private static final int LIGHTNING_ROD_POI_TYPE = 20;
@@ -249,7 +253,23 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
         registerServerbound(State.HANDSHAKE, ServerboundHandshakePackets.CLIENT_INTENTION, wrapper -> {
             wrapper.passthrough(Types.VAR_INT); // Protocol version
             final String host = wrapper.read(Types.STRING);
-            wrapper.write(Types.STRING, stripQueryParams(host));
+            final int port = wrapper.read(Types.UNSIGNED_SHORT);
+            final int intent = wrapper.read(Types.VAR_INT);
+
+            // 26.4 clients send the resolved address (e.g. from SRV records) with the entered one in the _o param.
+            // Older clients joined the resolved address, but pinged the entered one
+            final String origin = intent == STATUS_INTENT ? originAddress(host) : null;
+            final int portStart = origin != null ? origin.lastIndexOf(':') : -1;
+            final int originPort = portStart != -1 ? parsePort(origin.substring(portStart + 1)) : -1;
+            if (originPort != -1) {
+                final int forwardedStart = host.indexOf('\0'); // Bungee's forwarding data
+                wrapper.write(Types.STRING, origin.substring(0, portStart) + (forwardedStart == -1 ? "" : host.substring(forwardedStart)));
+                wrapper.write(Types.UNSIGNED_SHORT, originPort);
+            } else {
+                wrapper.write(Types.STRING, stripQueryParams(host));
+                wrapper.write(Types.UNSIGNED_SHORT, port);
+            }
+            wrapper.write(Types.VAR_INT, intent);
         });
 
         registerClientbound(State.LOGIN, ClientboundLoginPackets.LOGIN_FINISHED, wrapper -> {
@@ -439,6 +459,35 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
 
         final String stripped = hostPart.substring(0, queryStart);
         return forwardedStart == -1 ? stripped : stripped + host.substring(forwardedStart);
+    }
+
+    private static String originAddress(final String host) {
+        final int forwardedStart = host.indexOf('\0'); // Bungee's forwarding data
+        final String hostPart = forwardedStart == -1 ? host : host.substring(0, forwardedStart);
+        final int queryStart = hostPart.indexOf('?');
+        if (queryStart == -1) {
+            return null;
+        }
+
+        for (final String param : hostPart.substring(queryStart + 1).split("&")) {
+            if (param.startsWith(ORIGIN_ADDRESS_PARAM)) {
+                try {
+                    return URLDecoder.decode(param.substring(ORIGIN_ADDRESS_PARAM.length()), StandardCharsets.UTF_8);
+                } catch (final IllegalArgumentException e) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int parsePort(final String port) {
+        try {
+            final int value = Integer.parseInt(port);
+            return value >= 0 && value <= 0xFFFF ? value : -1;
+        } catch (final NumberFormatException e) {
+            return -1;
+        }
     }
 
     private void handleTransfer(final PacketWrapper wrapper) {
