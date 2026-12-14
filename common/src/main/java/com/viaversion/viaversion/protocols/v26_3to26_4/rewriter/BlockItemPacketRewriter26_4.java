@@ -49,6 +49,7 @@ import com.viaversion.viaversion.protocols.v26_3to26_4.data.MaxDamage26_4;
 import com.viaversion.viaversion.protocols.v26_3to26_4.packet.ClientboundPackets26_4;
 import com.viaversion.viaversion.rewriter.StructuredItemRewriter;
 import com.viaversion.viaversion.util.Key;
+import com.viaversion.viaversion.util.TagUtil;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.IntSortedSets;
 import java.util.Iterator;
@@ -243,6 +244,26 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
         final HashOps hasher = new HashOps(null, HashFunction.crc32c());
         TooltipDisplay.TYPE26_4.write(hasher, UNSPLIT_TOOLTIP_DISPLAY);
         return hasher.hash();
+    }
+
+    /**
+     * Items in dialogs don't go through the item rewriter, and 26.4 dialogs wrap their tooltip lines at 170 pixels
+     * unless split_lines is false; 26.3 never wrapped them. Text hovers don't wrap on 26.4 either way.
+     *
+     * @param componentsTag item data components
+     */
+    public static void keepLongTooltipLines(final CompoundTag componentsTag) {
+        if (!TagUtil.containsNamespaced(componentsTag, "lore") && !TagUtil.containsNamespaced(componentsTag, "custom_name")
+            && !TagUtil.containsNamespaced(componentsTag, "item_name")) {
+            return;
+        }
+
+        CompoundTag display = TagUtil.getNamespacedCompoundTag(componentsTag, "tooltip_display");
+        if (display == null) {
+            display = new CompoundTag();
+            componentsTag.put("minecraft:tooltip_display", display);
+        }
+        display.putBoolean("split_lines", false);
     }
 
     public static void upgradeData(final StructuredDataContainer container) {
