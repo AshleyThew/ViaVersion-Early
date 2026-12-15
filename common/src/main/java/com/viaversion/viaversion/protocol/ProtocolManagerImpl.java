@@ -225,7 +225,7 @@ public class ProtocolManagerImpl implements ProtocolManager {
         registerProtocol(new Protocol1_21_11To26_1(), ProtocolVersion.v26_1, ProtocolVersion.v1_21_11);
         registerProtocol(new Protocol26_1To26_2(), ProtocolVersion.v26_2, ProtocolVersion.v26_1);
         registerProtocol(new Protocol26_2To26_3(), ProtocolVersion.v26_3, ProtocolVersion.v26_2);
-        registerProtocol(new Protocol26_3To26_4(), ProtocolVersion.v26_4, ProtocolVersion.v26_3);
+        registerProtocol(new Protocol26_3To26_4(), Arrays.asList(ProtocolVersion.v26_4, ProtocolVersion.v26_4_1), ProtocolVersion.v26_3);
     }
 
     @Override
