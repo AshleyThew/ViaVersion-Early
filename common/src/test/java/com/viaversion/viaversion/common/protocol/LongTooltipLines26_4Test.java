@@ -34,7 +34,7 @@ import com.viaversion.viaversion.connection.UserConnectionImpl;
 import com.viaversion.viaversion.data.item.ItemHasherBase;
 import com.viaversion.viaversion.protocol.ProtocolPipelineImpl;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
-import com.viaversion.viaversion.protocols.v26_3to26_4.rewriter.BlockItemPacketRewriter26_4;
+import com.viaversion.viaversion.rewriter.RegistryDataRewriter;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
@@ -45,7 +45,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * 26.4 clients split long tooltip lines of items unless told otherwise, which breaks the layout of custom names and lore.
- * Inventory items are handled by the item rewriter, items in text hovers and dialogs by the component rewriter.
+ * Inventory items are handled by the item rewriter, items in dialogs by the registry data rewriter.
  */
 public class LongTooltipLines26_4Test extends PlatformTestBase {
 
@@ -131,48 +131,27 @@ public class LongTooltipLines26_4Test extends PlatformTestBase {
     }
 
     @Test
-    void testShowItemComponents() {
-        final CompoundTag plain = new CompoundTag();
-        plain.putInt("minecraft:damage", 1);
-        BlockItemPacketRewriter26_4.keepLongTooltipLines(plain);
-        Assertions.assertFalse(plain.contains("minecraft:tooltip_display"));
-
-        final CompoundTag named = new CompoundTag();
-        named.putString("minecraft:custom_name", "A name");
-        BlockItemPacketRewriter26_4.keepLongTooltipLines(named);
-        Assertions.assertFalse(named.getCompoundTag("minecraft:tooltip_display").getBoolean("split_lines", true));
-
-        final CompoundTag existing = new CompoundTag();
-        existing.putString("custom_name", "A name");
-        final CompoundTag display = new CompoundTag();
-        display.putBoolean("hide_tooltip", true);
-        existing.put("tooltip_display", display);
-        BlockItemPacketRewriter26_4.keepLongTooltipLines(existing);
-        Assertions.assertFalse(display.getBoolean("split_lines", true));
-        Assertions.assertTrue(display.getBoolean("hide_tooltip"));
-        Assertions.assertFalse(existing.contains("minecraft:tooltip_display"));
-    }
-
-    @Test
-    void testHoverEventItemKeepsItsLines() {
-        // An item shown in chat, as plugins send it: the hover goes through the component rewriter, not the item rewriter
+    void testDialogItemKeepsItsLines() {
+        // Items in dialogs don't go through the item rewriter
         final CompoundTag components = new CompoundTag();
         final ListTag<StringTag> lore = new ListTag<>(StringTag.class);
         lore.add(new StringTag("A lore line long enough to be wrapped at 170 pixels"));
         components.put("minecraft:lore", lore);
-        final CompoundTag hover = new CompoundTag();
-        hover.putString("action", "show_item");
-        hover.putString("id", "minecraft:stick");
-        hover.put("components", components);
-        final CompoundTag text = new CompoundTag();
-        text.putString("text", "[item]");
-        text.put("hover_event", hover);
+        final CompoundTag display = new CompoundTag();
+        display.putBoolean("hide_tooltip", true);
+        components.put("tooltip_display", display);
+        final CompoundTag item = new CompoundTag();
+        item.putString("id", "minecraft:stick");
+        item.put("components", components);
+        final CompoundTag body = new CompoundTag();
+        body.putString("type", "minecraft:item");
+        body.put("item", item);
 
-        protocol.getComponentRewriter().processTag(connection, text);
+        ((RegistryDataRewriter) protocol.getRegistryDataRewriter()).updateDialogBody(connection, body);
 
-        final CompoundTag display = text.getCompoundTag("hover_event").getCompoundTag("components").getCompoundTag("minecraft:tooltip_display");
-        Assertions.assertNotNull(display);
         Assertions.assertFalse(display.getBoolean("split_lines", true));
+        Assertions.assertTrue(display.getBoolean("hide_tooltip"));
+        Assertions.assertFalse(components.contains("minecraft:tooltip_display"));
     }
 
     private StructuredItem withLore(final StructuredItem item) {
