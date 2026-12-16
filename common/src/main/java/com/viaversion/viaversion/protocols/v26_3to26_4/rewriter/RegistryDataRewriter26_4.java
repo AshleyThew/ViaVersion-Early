@@ -26,6 +26,7 @@ import com.viaversion.viaversion.api.minecraft.RegistryEntry;
 import com.viaversion.viaversion.protocols.v26_3to26_4.Protocol26_3To26_4;
 import com.viaversion.viaversion.rewriter.RegistryDataRewriter;
 import com.viaversion.viaversion.util.Key;
+import com.viaversion.viaversion.util.TagUtil;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -110,5 +111,26 @@ public final class RegistryDataRewriter26_4 extends RegistryDataRewriter {
             particleData.putFloat("radius", CURRENT_DOWN_RADIUS);
         }
         super.handleParticleData(particleData);
+    }
+
+    @Override
+    public void updateDialogBody(final UserConnection connection, final CompoundTag tag) {
+        super.updateDialogBody(connection, tag);
+        if (!Key.equals(tag.getString("type"), "item")) {
+            return;
+        }
+
+        final CompoundTag itemTag = tag.getCompoundTag("item");
+        final CompoundTag componentsTag = itemTag != null ? itemTag.getCompoundTag("components") : null;
+        if (componentsTag == null) {
+            return;
+        }
+
+        CompoundTag tooltipDisplay = TagUtil.getNamespacedCompoundTag(componentsTag, "tooltip_display");
+        if (tooltipDisplay == null) {
+            tooltipDisplay = new CompoundTag();
+            componentsTag.put("minecraft:tooltip_display", tooltipDisplay);
+        }
+        tooltipDisplay.putBoolean("split_lines", false);
     }
 }

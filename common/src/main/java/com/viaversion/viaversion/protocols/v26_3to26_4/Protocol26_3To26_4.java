@@ -249,7 +249,8 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
             }
         });
 
-        // Client intention now allows additional query params, which older servers and plugins would take as part of the host name
+        // Client intention now allows additional query params, including the originally entered address for things like SRV records
+        // Always strip them, as proxies like TCPShield reject them from older versions
         registerServerbound(State.HANDSHAKE, ServerboundHandshakePackets.CLIENT_INTENTION, wrapper -> {
             wrapper.passthrough(Types.VAR_INT); // Protocol version
             final String host = wrapper.read(Types.STRING);
@@ -450,6 +451,11 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     }
 
     private static String stripQueryParams(final String host) {
+        // TCPShield adds important data over the full host, so only change it if it would go past the old 255 limit
+        if (host.length() <= 255 && host.contains("///")) {
+            return host;
+        }
+
         final int forwardedStart = host.indexOf('\0'); // Bungee's forwarding data
         final String hostPart = forwardedStart == -1 ? host : host.substring(0, forwardedStart);
         final int queryStart = hostPart.indexOf('?');
@@ -462,6 +468,10 @@ public final class Protocol26_3To26_4 extends AbstractProtocol<ClientboundPacket
     }
 
     private static String originAddress(final String host) {
+        if (host.contains("///")) {
+            return null; // TCPShield signs the full host, see stripQueryParams
+        }
+
         final int forwardedStart = host.indexOf('\0'); // Bungee's forwarding data
         final String hostPart = forwardedStart == -1 ? host : host.substring(0, forwardedStart);
         final int queryStart = hostPart.indexOf('?');
