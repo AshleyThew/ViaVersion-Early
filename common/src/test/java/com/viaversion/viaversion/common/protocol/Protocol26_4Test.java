@@ -495,6 +495,22 @@ class Protocol26_4Test extends PlatformTestBase {
         Assertions.assertEquals("example.com:25565", handshakeHost("example.com", 25565, 1));
     }
 
+    @Test
+    void testTcpShieldHostIsKept() {
+        // TCPShield signs the full host the client sent, so it must reach the server unchanged
+        final String shield = "///1.2.3.4:5678///1700000000///c2lnbmF0dXJl";
+        Assertions.assertEquals("example.com" + shield + ":25565", handshakeHost("example.com" + shield, 25565, 2));
+        Assertions.assertEquals("mc.example.net?_o=example.com%3A25566" + shield + ":25565", handshakeHost("mc.example.net?_o=example.com%3A25566" + shield, 25565, 2));
+        Assertions.assertEquals("mc.example.net?_o=example.com%3A25566" + shield + ":25565", handshakeHost("mc.example.net?_o=example.com%3A25566" + shield, 25565, 1));
+        // Past the old length limit, the query is cut off
+        final String longParam = "?_id=" + "a".repeat(260);
+        Assertions.assertEquals("mc.example.net:25565", handshakeHost("mc.example.net" + longParam + shield, 25565, 2));
+        Assertions.assertEquals("mc.example.net:25565", handshakeHost("mc.example.net" + longParam, 25565, 2));
+        // Bungee's forwarding data stays
+        final String forwarded = "\0" + "1.2.3.4\0uuid\0[]";
+        Assertions.assertEquals("mc.example.net" + forwarded + ":25565", handshakeHost("mc.example.net?_id=x" + forwarded, 25565, 2));
+    }
+
     private static String handshakeHost(final String host, final int port, final int intent) {
         final ByteBuf out = transform(connection(), Direction.SERVERBOUND, State.HANDSHAKE, 0, buf -> {
             Types.VAR_INT.writePrimitive(buf, 778);
