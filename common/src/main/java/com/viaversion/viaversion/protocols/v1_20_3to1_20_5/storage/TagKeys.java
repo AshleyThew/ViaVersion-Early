@@ -20,28 +20,32 @@ package com.viaversion.viaversion.protocols.v1_20_3to1_20_5.storage;
 import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
 import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.util.Key;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 public final class TagKeys {
 
-    private final Set<String> identifiers = new HashSet<>();
+    private final Map<String, int[]> blockTags = new HashMap<>();
 
     public TagKeys(final PacketWrapper wrapper) {
         final int length = wrapper.passthrough(Types.VAR_INT);
         for (int i = 0; i < length; i++) {
-            wrapper.passthrough(Types.STRING); // Registry key
+            final String registryKey = wrapper.passthrough(Types.STRING);
+            final boolean blockRegistry = Key.stripMinecraftNamespace(registryKey).equals("block");
             final int tagsSize = wrapper.passthrough(Types.VAR_INT);
             for (int j = 0; j < tagsSize; j++) {
                 final String key = wrapper.passthrough(Types.STRING);
-                wrapper.passthrough(Types.VAR_INT_ARRAY_PRIMITIVE); // Ids
-                identifiers.add(Key.stripMinecraftNamespace(key));
+                final int[] ids = wrapper.passthrough(Types.VAR_INT_ARRAY_PRIMITIVE);
+                if (blockRegistry) {
+                    blockTags.put(Key.stripMinecraftNamespace(key), ids);
+                }
             }
         }
     }
 
-    public boolean isValidIdentifier(final String identifier) {
-        return identifiers.contains(Key.stripMinecraftNamespace(identifier));
+    public int @Nullable [] blockTag(final String identifier) {
+        return blockTags.get(Key.stripMinecraftNamespace(identifier));
     }
 
 }

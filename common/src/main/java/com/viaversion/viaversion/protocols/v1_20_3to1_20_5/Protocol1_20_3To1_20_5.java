@@ -82,10 +82,11 @@ public final class Protocol1_20_3To1_20_5 extends AbstractProtocol<ClientboundPa
     private final TagRewriter<ClientboundPacket1_20_3> tagRewriter = new TagRewriter<>(this) {
         @Override
         public void handleGeneric(final PacketWrapper wrapper) {
-            super.handleGeneric(wrapper);
-            wrapper.resetReader();
+            // Read the server's block ids before they are mapped, item data is created with unmapped ids
             final ProtocolStorables1_20_5 storables = wrapper.user().storables(Protocol1_20_3To1_20_5.this);
             storables.setTagKeys(new TagKeys(wrapper));
+            wrapper.resetReader();
+            super.handleGeneric(wrapper);
         }
     };
     private final ComponentRewriter1_20_5<ClientboundPacket1_20_3> componentRewriter = new ComponentRewriter1_20_5<>(this, VersionedTypes.V1_20_5.structuredData);

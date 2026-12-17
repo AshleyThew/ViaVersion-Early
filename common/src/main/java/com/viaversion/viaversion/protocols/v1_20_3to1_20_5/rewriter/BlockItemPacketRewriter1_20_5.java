@@ -883,13 +883,14 @@ public final class BlockItemPacketRewriter1_20_5 extends ItemRewriter<Clientboun
 
             holders = HolderSet.of(new int[]{id});
         } else {
-            final String tagKey = identifier.substring(1);
+            // Use the tag's blocks, the client resolves tags while decoding and may not have applied tags sent in the play state yet
             final ProtocolStorables1_20_5 storables = connection.storables(protocol);
-            if (!storables.tagKeys().isValidIdentifier(tagKey)) {
+            final int[] blockIds = storables.tagKeys().blockTag(identifier.substring(1));
+            if (blockIds == null) {
                 return null;
             }
 
-            holders = HolderSet.of(tagKey);
+            holders = HolderSet.of(blockIds);
         }
 
         final int propertiesEndIndex = propertiesStartIndex != -1 ? rawPredicate.indexOf(']', propertiesStartIndex) : -1;
