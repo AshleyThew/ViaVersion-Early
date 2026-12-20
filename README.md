@@ -1,4 +1,4 @@
-> **Unofficial fork.** This is a modified copy of [ViaVersion](https://github.com/ViaVersion/ViaVersion) with early support for new Minecraft versions. Minecraft 26.4 and 26.4.1 are now supported by ViaVersion itself: this fork is currently upstream ViaVersion (5.13.3 development version) plus a few extra fixes for 26.4 players that upstream does not have (listed in `CLAUDE.md` under History, builds 7 to 17). It is not supported by the ViaVersion team; do not report issues from it upstream. Licensed under GPL-3.0 like the original.
+> **Unofficial fork.** This is a modified copy of [ViaVersion](https://github.com/ViaVersion/ViaVersion) with early support for new Minecraft versions. Minecraft 26.4 and 26.4.1 are now supported by ViaVersion itself: this fork is currently upstream ViaVersion (5.13.3 development version) plus a few extra fixes for 26.4 players that upstream does not have (listed in `CLAUDE.md` under History, builds 7 to 18). It is not supported by the ViaVersion team; do not report issues from it upstream. Licensed under GPL-3.0 like the original.
 
 # ViaVersion
 
