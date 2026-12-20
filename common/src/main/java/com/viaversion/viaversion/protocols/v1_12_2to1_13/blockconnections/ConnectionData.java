@@ -262,6 +262,7 @@ public final class ConnectionData {
             if (identifier.endsWith("_fence_gate")) {
                 profiles[entry.getIntValue()] |= BlockFaceConnections.FENCE_GATE_FLAG;
             }
+            FireConnectionHandler.registerSupport(identifier, key, entry.getIntValue());
             List<ConnectorInitAction> actions = initActions.get(identifier);
             if (actions == null) {
                 continue;
@@ -295,7 +296,8 @@ public final class ConnectionData {
     public static boolean isWelcome(int blockState) {
         int[] profiles = connectionProfiles;
         return (profiles != null && blockState >= 0 && blockState < profiles.length && profiles[blockState] != 0)
-            || getConnectionHandler(blockState) != null;
+            || getConnectionHandler(blockState) != null
+            || FireConnectionHandler.needsStorage(blockState);
     }
 
     public static boolean connects(int blockState) {
