@@ -33,8 +33,8 @@ import com.viaversion.viaversion.connection.UserConnectionImpl;
 import com.viaversion.viaversion.protocol.ProtocolPipelineImpl;
 import com.viaversion.viaversion.protocols.v1_20_2to1_20_3.packet.ClientboundPackets1_20_3;
 import com.viaversion.viaversion.protocols.v1_20_3to1_20_5.Protocol1_20_3To1_20_5;
+import com.viaversion.viaversion.protocols.v1_20_3to1_20_5.storage.BlockTags;
 import com.viaversion.viaversion.protocols.v1_20_3to1_20_5.storage.ProtocolStorables1_20_5;
-import com.viaversion.viaversion.protocols.v1_20_3to1_20_5.storage.TagKeys;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import org.junit.jupiter.api.Assertions;
@@ -70,7 +70,7 @@ public class BlockPredicateTags1_20_5Test extends PlatformTestBase {
         tags.write(Types.STRING, "test:place");
         tags.write(Types.VAR_INT_ARRAY_PRIMITIVE, new int[]{1, 2});
         tags.resetReader();
-        ((ProtocolStorables1_20_5) connection.storables(protocol)).setTagKeys(new TagKeys(tags));
+        ((ProtocolStorables1_20_5) connection.storables(protocol)).setBlockTags(new BlockTags(tags));
     }
 
     @Test

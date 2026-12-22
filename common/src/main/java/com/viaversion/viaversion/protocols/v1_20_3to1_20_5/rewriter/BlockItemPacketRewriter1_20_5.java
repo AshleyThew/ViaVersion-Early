@@ -98,6 +98,7 @@ import com.viaversion.viaversion.protocols.v1_20_3to1_20_5.packet.ServerboundPac
 import com.viaversion.viaversion.protocols.v1_20_3to1_20_5.packet.ServerboundPackets1_20_5;
 import com.viaversion.viaversion.protocols.v1_20_3to1_20_5.storage.ArmorTrimStorage;
 import com.viaversion.viaversion.protocols.v1_20_3to1_20_5.storage.BannerPatternStorage;
+import com.viaversion.viaversion.protocols.v1_20_3to1_20_5.storage.BlockTags;
 import com.viaversion.viaversion.protocols.v1_20_3to1_20_5.storage.ProtocolStorables1_20_5;
 import com.viaversion.viaversion.rewriter.ItemRewriter;
 import com.viaversion.viaversion.util.ComponentUtil;
@@ -883,14 +884,12 @@ public final class BlockItemPacketRewriter1_20_5 extends ItemRewriter<Clientboun
 
             holders = HolderSet.of(new int[]{id});
         } else {
-            // Use the tag's blocks, the client resolves tags while decoding and may not have applied tags sent in the play state yet
             final ProtocolStorables1_20_5 storables = connection.storables(protocol);
-            final int[] blockIds = storables.tagKeys().blockTag(identifier.substring(1));
-            if (blockIds == null) {
+            final BlockTags blockTags = storables.blockTags();
+            holders = blockTags != null ? blockTags.holderSetFromTag(identifier.substring(1)) : null;
+            if (holders == null) {
                 return null;
             }
-
-            holders = HolderSet.of(blockIds);
         }
 
         final int propertiesEndIndex = propertiesStartIndex != -1 ? rawPredicate.indexOf(']', propertiesStartIndex) : -1;
