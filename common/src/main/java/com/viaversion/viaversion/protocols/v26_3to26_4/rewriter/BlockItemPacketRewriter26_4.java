@@ -284,7 +284,6 @@ public final class BlockItemPacketRewriter26_4 extends StructuredItemRewriter<Cl
 
     public static void downgradeData(final StructuredDataContainer container) {
         final Holder<SoundEvent> emptySound = registeredEmptySound();
-        container.remove(StructuredDataKey.DISPENSE_BEHAVIOR);
         container.replaceKey(StructuredDataKey.TOOLTIP_DISPLAY26_4, StructuredDataKey.TOOLTIP_DISPLAY1_21_5);
         container.replace(StructuredDataKey.CONSUMABLE26_4, StructuredDataKey.CONSUMABLE26_3, consumable -> {
             if (consumable.sound() != null) {
