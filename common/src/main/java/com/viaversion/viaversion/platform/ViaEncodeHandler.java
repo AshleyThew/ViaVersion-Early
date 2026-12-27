@@ -21,10 +21,10 @@ import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.platform.ViaChannelHandler;
 import com.viaversion.viaversion.exception.CancelCodecException;
 import com.viaversion.viaversion.exception.CancelEncoderException;
-import com.viaversion.viaversion.util.ByteBufUtil;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelPromise;
 import io.netty.handler.codec.MessageToMessageEncoder;
 import java.util.List;
 
@@ -49,12 +49,18 @@ public class ViaEncodeHandler extends MessageToMessageEncoder<ByteBuf> implement
             return;
         }
 
-        final ByteBuf transformedBuf = ByteBufUtil.copy(ctx.alloc(), buf);
+        out.add(connection.transformOutgoing(ctx.alloc(), buf, CancelEncoderException::generate));
+    }
+
+    @Override
+    public void write(final ChannelHandlerContext ctx, final Object msg, final ChannelPromise promise) throws Exception {
         try {
-            connection.transformOutgoing(transformedBuf, CancelEncoderException::generate);
-            out.add(transformedBuf.retain());
-        } finally {
-            transformedBuf.release();
+            super.write(ctx, msg, promise);
+        } catch (final CancelEncoderException e) {
+            if (!ctx.channel().isOpen()) {
+                throw e;
+            }
+            promise.trySuccess(); // Intentionally dropped or replaced
         }
     }
 
