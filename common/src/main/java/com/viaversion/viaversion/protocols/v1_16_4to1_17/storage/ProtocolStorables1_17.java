@@ -17,13 +17,24 @@
  */
 package com.viaversion.viaversion.protocols.v1_16_4to1_17.storage;
 
+import com.viaversion.viaversion.api.minecraft.Vector3d;
 import com.viaversion.viaversion.connection.ProtocolStorablesBase;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 public final class ProtocolStorables1_17 extends ProtocolStorablesBase {
 
     private final PartialChunkStorage partialChunks = new PartialChunkStorage();
+    private Vector3d lastTeleportPosition;
 
     public PartialChunkStorage partialChunks() {
         return partialChunks;
+    }
+
+    public @Nullable Vector3d lastTeleportPosition() {
+        return lastTeleportPosition;
+    }
+
+    public void setLastTeleportPosition(final @Nullable Vector3d lastTeleportPosition) {
+        this.lastTeleportPosition = lastTeleportPosition;
     }
 }

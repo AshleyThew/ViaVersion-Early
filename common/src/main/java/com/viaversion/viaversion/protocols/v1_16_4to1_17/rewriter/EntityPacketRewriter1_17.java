@@ -20,11 +20,14 @@ package com.viaversion.viaversion.protocols.v1_16_4to1_17.rewriter;
 import com.viaversion.nbt.tag.CompoundTag;
 import com.viaversion.nbt.tag.IntTag;
 import com.viaversion.nbt.tag.ListTag;
+import com.viaversion.viaversion.api.connection.ProtocolInfo;
+import com.viaversion.viaversion.api.minecraft.Vector3d;
 import com.viaversion.viaversion.api.minecraft.entities.EntityType;
 import com.viaversion.viaversion.api.minecraft.entities.EntityTypes1_17;
 import com.viaversion.viaversion.api.protocol.packet.ClientboundPacketType;
 import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
 import com.viaversion.viaversion.api.protocol.remapper.PacketHandlers;
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.api.type.types.version.Types1_16;
 import com.viaversion.viaversion.api.type.types.version.Types1_17;
@@ -32,6 +35,7 @@ import com.viaversion.viaversion.protocols.v1_16_1to1_16_2.packet.ClientboundPac
 import com.viaversion.viaversion.protocols.v1_16_4to1_17.Protocol1_16_4To1_17;
 import com.viaversion.viaversion.protocols.v1_16_4to1_17.packet.ClientboundPackets1_17;
 import com.viaversion.viaversion.protocols.v1_16_4to1_17.storage.EntityTracker1_17;
+import com.viaversion.viaversion.protocols.v1_16_4to1_17.storage.ProtocolStorables1_17;
 import com.viaversion.viaversion.rewriter.EntityRewriter;
 import com.viaversion.viaversion.util.TagUtil;
 
@@ -161,7 +165,7 @@ public final class EntityPacketRewriter1_17 extends EntityRewriter<ClientboundPa
                 map(Types.FLOAT);
                 map(Types.BYTE);
                 map(Types.VAR_INT);
-                create(Types.BOOLEAN, false); // Dismount vehicle
+                handler(wrapper -> wrapper.write(Types.BOOLEAN, dismountBeforeTeleport(wrapper))); // Dismount vehicle
             }
         });
 
@@ -185,6 +189,26 @@ public final class EntityPacketRewriter1_17 extends EntityRewriter<ClientboundPa
 
         // The parent class of the other entity move packets that is never actually used has finally been removed from the id list
         protocol.cancelClientbound(ClientboundPackets1_16_2.MOVE_ENTITY);
+    }
+
+    /**
+     * 1.21.2+ clients ignore teleports while they are riding. Servers from 1.9 to 1.16 teleport a player out of a vehicle first and only
+     * then send the dismount, so the client has to dismount together with the teleport, as 1.17 servers request it themselves.
+     * 1.8 servers already send the dismount first, but also teleport players right after they mounted a vehicle.
+     */
+    private boolean dismountBeforeTeleport(final PacketWrapper wrapper) {
+        final ProtocolInfo info = wrapper.user().getProtocolInfo();
+        if (info.protocolVersion().olderThan(ProtocolVersion.v1_21_2) || info.serverProtocolVersion().olderThan(ProtocolVersion.v1_9)) {
+            return false;
+        }
+
+        // Teleports that aren't accepted in time are sent again. That may be the one from before mounting, in which case the player stays mounted
+        final ProtocolStorables1_17 storables = wrapper.user().storables(protocol);
+        final boolean absolute = wrapper.get(Types.BYTE, 0) == 0;
+        final Vector3d position = absolute ? new Vector3d(wrapper.get(Types.DOUBLE, 0), wrapper.get(Types.DOUBLE, 1), wrapper.get(Types.DOUBLE, 2)) : null;
+        final boolean repeated = absolute && position.equals(storables.lastTeleportPosition());
+        storables.setLastTeleportPosition(position);
+        return !repeated;
     }
 
     @Override
